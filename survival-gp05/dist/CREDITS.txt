@@ -1,0 +1,67 @@
+Qinling / Wilderness Traverse - GP05
+
+Grab3D - Hiker (rigged variant with the walk clip)
+https://grab3d.com/models/characters/hiker/
+CC0 1.0. Optimized topology and textures, rest shape adjustments, runtime fabric color, masked outfit, pose layering and removable gear.
+
+para - fps arms (rigged only), OpenGameArt, 2015
+https://opengameart.org/content/fps-arms-rigged-only
+CC0 1.0. Right hand mesh and weights adapted for four glove poses. Left hand mirrored. First person actions created for this project.
+
+CC0 public domain dedication
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Third-party works retain their own terms. See LICENSE for code and ASSETS.md for original assets.
+Game engine: Godot 4.6.3. https://godotengine.org/license/
+
+GP03 audio
+Switchbacks and Valley Waltz - original compositions for this game.
+Canon in D - Johann Pachelbel, public domain composition, new arrangement for this game.
+All three recordings and the new footsteps, taps and breath variations were synthesized locally for GP03.
+User-selected music files are not included in this distribution.
+
+GP05 audio
+Rescue and distress voices generated locally using Qwen3-TTS (12Hz-1.7B CustomVoice & VoiceDesign, male hiker, female hiker Xu Ning, and rescue crew) with acoustic post-processing.
+OpenGameArt sources for footsteps, actions, breathing, weather and bicycle audio. Recordings were edited, filtered, mixed or looped for the game.
+- Fantozzi's Footsteps (Grass/Sand & Stone) by Fantozzi, submitted by qubodup (CC0 1.0) - https://opengameart.org/content/fantozzis-footsteps-grasssand-stone
+- Different steps on wood, stone, leaves, gravel and mud by TinyWorlds (CC0 1.0) - https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud
+- 20 Rustles of dry leaves by qubodup (CC0 1.0) - https://opengameart.org/content/20-rustles-dry-leaves
+- 42 Snow and Gravel Footsteps by Corsica_S, extracted by Iwan Gabovitch (CC0 1.0) - https://opengameart.org/content/42-snow-and-gravel-footsteps
+- 9 wet snow steps by qubodup (CC0 1.0) - https://opengameart.org/content/9-wet-snow-steps
+- 100 CC0 metal and wood SFX by rubberduck (CC0 1.0) - https://opengameart.org/content/100-cc0-metal-and-wood-sfx
+- 75 CC0 breaking / falling / hit sfx by rubberduck (CC0 1.0) - https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx
+- Breathing Tired by mikeask (CC0 1.0) - https://opengameart.org/content/breathing-tired
+- Sick Noises by frosty ham (CC0 1.0) - https://opengameart.org/content/sick-noises
+- Old Man Cough by AntumDeluge (CC0 1.0) - https://opengameart.org/content/old-man-cough
+- Heartbeat sounds by bart (CC0 1.0) - https://opengameart.org/content/heartbeat-sounds
+- Bicycle Sounds by AntumDeluge (CC0 1.0) - https://opengameart.org/content/bicycle-sounds
+- Mild Wind Background Noise by Bashar3A (CC0 1.0) - https://opengameart.org/content/mild-wind-background-noise
+- wind whoosh loop by SketchMan3 (CC0 1.0) - https://opengameart.org/content/wind-whoosh-loop
+- Storm Arwen 2022 by Tsorthan Grove - CC-BY 4.0 - https://opengameart.org/content/storm-arwen-2022
+  https://creativecommons.org/licenses/by/4.0/ - Edited, filtered and looped for ridge.wav, mixed into treeline_wind.wav.
+- Zipper by AntumDeluge (CC0 1.0) - https://opengameart.org/content/zipper
+- 7 Eating Crunches by StarNinjas (CC0 1.0) - https://opengameart.org/content/7-eating-crunches
+- AMB Rain Loop 1 by Kresiek The Furry (CC0 1.0) - https://opengameart.org/content/amb-rain-loop-1
+- 202 More Sound Effects by OwlishMedia (CC0 1.0) - https://opengameart.org/content/202-more-sound-effects
+- 50 RPG sound effects by Kenney (CC0 1.0) - https://opengameart.org/content/50-rpg-sound-effects
+- Some sounds by Ziph (CC0 1.0) - https://opengameart.org/content/some-sounds-0
+
+GP05 classical walkman tracks (Wikimedia Commons)
+Leading silence trimmed, loudness normalized and tracks encoded as 44.1 kHz stereo Ogg Vorbis.
+- Claude Debussy - Clair de lune (Suite bergamasque), piano by Laurens Goedhart (2011). Recording under CC BY 3.0, https://creativecommons.org/licenses/by/3.0/ - https://commons.wikimedia.org/wiki/File:Clair_de_lune_(Claude_Debussy)_Suite_bergamasque.ogg
+- Erik Satie - Gymnopedie No. 1, Teknopazzo, CC0 1.0 - https://commons.wikimedia.org/wiki/File:Gymnopedie_No._1..ogg
+- J.S. Bach - Goldberg Variations BWV 988 Aria da Capo, Kimiko Ishizaka (Open Goldberg Variations), CC0 1.0 - https://commons.wikimedia.org/wiki/File:Kimiko_Ishizaka_-_J.S._Bach-_-Open-_Goldberg_Variations,_BWV_988_(Piano)_-_31_Aria_da_Capo_%C3%A8_Fine.mp3
+- J.S. Bach - Air on the G String BWV 1068, U.S. Air Force Strings, Public Domain - https://commons.wikimedia.org/wiki/File:Air_-_Air_Force_Strings_-_United_States_Air_Force_Band.mp3
+- Frederic Chopin - Nocturne in E-flat major Op. 9 No. 2, Peter Johnston, CC0 1.0 - https://commons.wikimedia.org/wiki/File:Chopin_Nocturne_No._2_in_E_Flat_Major,_Op._9.ogg
+- Frederic Chopin - Prelude Op. 28 No. 15 (Raindrop), CC0 1.0 - https://commons.wikimedia.org/wiki/File:Prelude_Op._28_no._15.mp3
+- Edvard Grieg - Peer Gynt Suite No. 1: Morning Mood, Musopen Symphony, Public Domain - https://commons.wikimedia.org/wiki/File:Musopen_-_Morning.ogg
+
+Terrain data, Copernicus DEM GLO-30, N33 E107, cropped and modified
+produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM
+
+Poly Haven | CC0 1.0 | https://polyhaven.com/license
+Rocky Trail 02 - Amal Kumar - https://polyhaven.com/a/rocky_trail_02
+Aerial Grass Rock - Rob Tuytel - https://polyhaven.com/a/aerial_grass_rock
+Lichen Rock - Rico Cilliers - https://polyhaven.com/a/lichen_rock
+Rocky Terrain 02 - Amal Kumar - https://polyhaven.com/a/rocky_terrain_02

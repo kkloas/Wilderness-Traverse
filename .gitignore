@@ -1,0 +1,24 @@
+# Godot import cache and local exports
+/survival-gp05/.godot/
+/survival-gp05/dist/*
+!/survival-gp05/dist/.gdignore
+!/survival-gp05/dist/CREDITS.txt
+/survival-gp05/shots/*
+!/survival-gp05/shots/.gdignore
+/survival-gp05/art/_backup_v1/
+/.work/
+export_credentials.cfg
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.keystore
+*.exe
+*.pck
+*.zip
+*.log
+__pycache__/
+*.pyc
+Thumbs.db
+.DS_Store

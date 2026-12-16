@@ -1,0 +1,60 @@
+shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+uniform sampler2D grain : repeat_enable, filter_linear_mipmap;
+varying vec3 wp;
+varying vec3 wn;
+void vertex() {
+    wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;
+    mat3 a=mat3(MODEL_MATRIX);
+    wn=normalize(a*(NORMAL/max(vec3(.00000001),vec3(dot(a[0],a[0]),dot(a[1],a[1]),dot(a[2],a[2])))));
+}
+void fragment() {
+    vec3 n=normalize(wn);
+    if(dot(n,CAMERA_POSITION_WORLD-wp)<0.)n=-n;
+    int tag=int(UV2.x+.5);
+    vec2 uv=wp.xz*.57+vec2(wp.y*.33,wp.y*.85);
+    vec3 broad=texture(grain,uv*.31).rgb;
+    vec3 fleck=texture(grain,uv*2.74).rgb;
+    vec3 base=COLOR.rgb;
+    float rough=.86;
+    if(tag==0||tag==1||tag==4) {
+        vec2 t=UV*vec2(1.23,.75);
+        t.x+=.038*texture(grain,t*.16).g;
+        vec3 f=texture(grain,t).rgb;
+        float knot=smoothstep(.63,.78,f.g*.65+broad.g*.35);
+        float ridges=f.r*.36+texture(grain,t*3.4).r*.30+f.g*.2+fleck.b*.14;
+        float split=smoothstep(.32,.48,ridges);
+        float value=.34+.88*split+.42*(f.b-.5)+1.55*(ridges-.5);
+        if(tag==1) value=.41+1.16*f.r+.22*fleck.b;
+        if(tag==4) {
+            float stripe=texture(grain,t.yx*vec2(1.65,.67)).r;
+            base=mix(base,vec3(.46,.313,.22),smoothstep(.55,.74,f.g)*.71);
+            value*=.44+.67*smoothstep(.22,.42,stripe);
+        }
+        base*=max(.26,value)*(1.-.43*knot);
+        n+=vec3(f.r-.48,f.g-.5,f.b-.5)*.38;
+    } else if(tag==2) {
+        // Fractured granite with a lichen crust.
+        float crust=smoothstep(.52,.65,.52*broad.g+.42*fleck.g+fleck.b*.06+n.y*.058);
+        base=mix(base,vec3(.141,.164,.066),crust*.85);
+        base*=max(.25,.81+1.12*(broad.g-.5)+1.38*(fleck.b-.47)+.84*(fleck.g-.5));
+        n+=(fleck-.5)*.81;
+        rough=.74;
+    } else if(tag==3) {
+        float chip=smoothstep(.66,.82,.44*fleck.b+.56*texture(grain,uv*14.).g);
+        base=mix(base,vec3(.082,.041,.025),chip);
+        METALLIC=.21;
+        rough=.34+.18*fleck.b;
+        base*=.8+.32*fleck.g;
+    } else if(tag==7) {
+        base*=.83+fleck.g*.5;n+=.14*(fleck-.5);rough=.18;
+    }
+    if(tag<=2||tag==4) {
+        float moss=smoothstep(.58,.73,broad.g*.66+fleck.g*.34+n.y*.09);
+        base=mix(base,vec3(.104,.126,.056)*(.47+fleck.b),moss*.91);
+    }
+    ALBEDO=base*UV2.y;
+    NORMAL=normalize(mat3(VIEW_MATRIX)*n);
+    ROUGHNESS=rough;
+    SPECULAR=.24;
+}

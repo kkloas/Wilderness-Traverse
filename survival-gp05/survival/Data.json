@@ -1,0 +1,981 @@
+{
+  "shell": {
+    "id": "shell",
+    "name": "硬壳冲锋衣",
+    "price": 220,
+    "weight_kg": 0.45,
+    "category": "outer",
+    "effects": {
+      "wind": 0.8,
+      "rain": 0.75,
+      "heat": 0.15
+    },
+    "stackable": false
+  },
+  "fleece": {
+    "id": "fleece",
+    "name": "抓绒衣",
+    "price": 125,
+    "weight_kg": 0.5,
+    "category": "mid",
+    "effects": {
+      "heat": 1
+    },
+    "stackable": false
+  },
+  "down": {
+    "id": "down",
+    "name": "排骨羽绒服",
+    "price": 260,
+    "weight_kg": 0.8,
+    "category": "insulation",
+    "effects": {
+      "heat": 2
+    },
+    "stackable": false
+  },
+  "tent": {
+    "id": "tent",
+    "name": "单人帐篷",
+    "price": 240,
+    "weight_kg": 2.2,
+    "category": "tool",
+    "effects": {
+      "shelter": 0.85
+    },
+    "stackable": false
+  },
+  "sleeping_bag": {
+    "id": "sleeping_bag",
+    "name": "羽绒睡袋",
+    "price": 180,
+    "weight_kg": 1.4,
+    "category": "tool",
+    "effects": {
+      "rest_heat": 2.5
+    },
+    "stackable": false
+  },
+  "poles": {
+    "id": "poles",
+    "name": "碳素双登山杖",
+    "price": 95,
+    "weight_kg": 0.45,
+    "category": "tool",
+    "effects": {
+      "stability": 0.4
+    },
+    "stackable": false
+  },
+  "headlamp": {
+    "id": "headlamp",
+    "name": "强光头灯",
+    "price": 50,
+    "weight_kg": 0.12,
+    "category": "tool",
+    "effects": {
+      "light": true
+    },
+    "stackable": false
+  },
+  "first_aid": {
+    "id": "first_aid",
+    "name": "综合急救包",
+    "price": 68,
+    "weight_kg": 0.2,
+    "category": "consumable",
+    "effects": {
+      "heal": true
+    },
+    "stackable": true
+  },
+  "water": {
+    "id": "water",
+    "name": "瓶装矿泉水",
+    "price": 4,
+    "weight_kg": 0.5,
+    "category": "consumable",
+    "effects": {
+      "hydration": 30
+    },
+    "stackable": true
+  },
+  "bar": {
+    "id": "bar",
+    "name": "坚果能量棒",
+    "price": 16,
+    "weight_kg": 0.1,
+    "category": "consumable",
+    "effects": {
+      "energy": 28,
+      "stamina_boost": 6
+    },
+    "stackable": true
+  },
+  "biscuit": {
+    "id": "biscuit",
+    "name": "90压缩干粮",
+    "price": 20,
+    "weight_kg": 0.18,
+    "category": "consumable",
+    "effects": {
+      "energy": 42,
+      "hydration_cost": 4,
+      "satiety_sec": 180
+    },
+    "stackable": true
+  },
+  "power_bank": {
+    "id": "power_bank",
+    "name": "户外充电宝",
+    "price": 75,
+    "weight_kg": 0.25,
+    "category": "tool",
+    "effects": {
+      "backup": 45
+    },
+    "stackable": false
+  },
+  "paper_map": {
+    "id": "paper_map",
+    "name": "纸质地图和指南针",
+    "price": 50,
+    "weight_kg": 0.1,
+    "category": "tool",
+    "effects": {
+      "analog": true
+    },
+    "stackable": false
+  },
+  "blanket": {
+    "id": "blanket",
+    "name": "铝膜急救毯",
+    "price": 25,
+    "weight_kg": 0.08,
+    "category": "tool",
+    "effects": {
+      "rest_heat": 0.65
+    },
+    "stackable": false
+  },
+  "pad": {
+    "id": "pad",
+    "name": "蛋巢防潮垫",
+    "price": 75,
+    "weight_kg": 0.4,
+    "category": "tool",
+    "effects": {
+      "rest_heat": 1.05
+    },
+    "stackable": false
+  },
+  "energy_gel": {
+    "id": "energy_gel",
+    "name": "马拉松能量胶",
+    "price": 22,
+    "weight_kg": 0.06,
+    "category": "consumable",
+    "effects": {
+      "energy": 14,
+      "stamina_boost": 24,
+      "fatigue_relief": 6,
+      "hydration_cost": 4,
+      "unlock_sprint": true
+    },
+    "stackable": true
+  },
+  "jerky": {
+    "id": "jerky",
+    "name": "手撕牛肉干",
+    "price": 32,
+    "weight_kg": 0.12,
+    "category": "consumable",
+    "effects": {
+      "energy": 34,
+      "hydration_cost": 3,
+      "satiety_sec": 240
+    },
+    "stackable": true
+  },
+  "thermos": {
+    "id": "thermos",
+    "name": "宽口保温杯",
+    "price": 78,
+    "weight_kg": 0.52,
+    "category": "consumable",
+    "effects": {
+      "hydration": 24,
+      "warm_instant": 0.6,
+      "fatigue_relief": 10,
+      "stress_relief": 15
+    },
+    "stackable": true
+  },
+  "electrolyte": {
+    "id": "electrolyte",
+    "name": "宝矿力冲剂",
+    "price": 16,
+    "weight_kg": 0.04,
+    "category": "medicine",
+    "effects": {
+      "hydration": 12,
+      "fatigue_relief": 14,
+      "electrolyte_sec": 180
+    },
+    "stackable": true
+  },
+  "painkiller": {
+    "id": "painkiller",
+    "name": "布洛芬胶囊",
+    "price": 28,
+    "weight_kg": 0.03,
+    "category": "medicine",
+    "effects": {
+      "painkiller_sec": 240,
+      "stress_relief": 20
+    },
+    "stackable": true
+  },
+  "warmer": {
+    "id": "warmer",
+    "name": "贴身暖宝宝",
+    "price": 14,
+    "weight_kg": 0.05,
+    "category": "medicine",
+    "effects": {
+      "warmer_sec": 240
+    },
+    "stackable": true
+  },
+  "knee_brace": {
+    "id": "knee_brace",
+    "name": "专业护膝",
+    "price": 65,
+    "weight_kg": 0.24,
+    "category": "tool",
+    "effects": {
+      "slope_relief": 0.35,
+      "fatigue_cut": 0.18,
+      "run_stability": 0.15
+    },
+    "stackable": false
+  },
+  "crampons": {
+    "id": "crampons",
+    "name": "简易冰爪",
+    "price": 95,
+    "weight_kg": 0.38,
+    "category": "tool",
+    "effects": {
+      "ice_grip": 0.5
+    },
+    "stackable": false
+  },
+  "gaiters": {
+    "id": "gaiters",
+    "name": "防风雪套",
+    "price": 55,
+    "weight_kg": 0.18,
+    "category": "leg",
+    "effects": {
+      "wet_cut": 0.35,
+      "scree_grip": 0.18
+    },
+    "stackable": false
+  },
+  "hotpot": {
+    "id": "hotpot",
+    "name": "自热小火锅",
+    "price": 42,
+    "weight_kg": 0.55,
+    "category": "consumable",
+    "effects": {
+      "energy": 55,
+      "hydration": 14,
+      "warm_instant": 0.85,
+      "fatigue_relief": 18,
+      "stress_relief": 35,
+      "satiety_sec": 300,
+      "trash_kg": 0.18,
+      "wind_cool_meal": true
+    },
+    "stackable": true
+  },
+  "instant_noodles": {
+    "id": "instant_noodles",
+    "name": "红烧牛肉面",
+    "price": 8,
+    "weight_kg": 0.12,
+    "category": "consumable",
+    "effects": {
+      "energy": 28,
+      "hydration_cost": 8,
+      "stress_relief": 6,
+      "noodle_hot": true,
+      "trash_kg": 0.02
+    },
+    "stackable": true
+  },
+  "freeze_dried_rice": {
+    "id": "freeze_dried_rice",
+    "name": "冻干焖饭",
+    "price": 28,
+    "weight_kg": 0.11,
+    "category": "consumable",
+    "effects": {
+      "energy": 38,
+      "satiety_sec": 180,
+      "rice_hot": true,
+      "trash_kg": 0.02
+    },
+    "stackable": true
+  },
+  "water_filter": {
+    "id": "water_filter",
+    "name": "挤压滤水器",
+    "price": 110,
+    "weight_kg": 0.09,
+    "category": "tool",
+    "effects": {
+      "filter_water": true
+    },
+    "stackable": false
+  },
+  "snickers": {
+    "id": "snickers",
+    "name": "士力架",
+    "price": 10,
+    "weight_kg": 0.06,
+    "category": "consumable",
+    "effects": {
+      "energy": 26,
+      "stamina_boost": 8,
+      "stress_relief": 8,
+      "freeze_temp": 2.0,
+      "trash_kg": 0.005
+    },
+    "stackable": true
+  },
+  "zhacai": {
+    "id": "zhacai",
+    "name": "乌江榨菜",
+    "price": 4,
+    "weight_kg": 0.08,
+    "category": "consumable",
+    "effects": {
+      "energy": 6,
+      "hydration_cost": 6,
+      "fatigue_relief": 12,
+      "stress_relief": 16,
+      "electrolyte_sec": 150,
+      "trash_kg": 0.01
+    },
+    "stackable": true
+  },
+  "egg_sausage": {
+    "id": "egg_sausage",
+    "name": "卤蛋火腿肠",
+    "price": 9,
+    "weight_kg": 0.09,
+    "category": "consumable",
+    "effects": {
+      "energy": 26,
+      "hydration_cost": 3,
+      "satiety_sec": 180,
+      "stress_relief": 8,
+      "trash_kg": 0.015
+    },
+    "stackable": true
+  },
+  "trail_mix": {
+    "id": "trail_mix",
+    "name": "每日坚果干",
+    "price": 16,
+    "weight_kg": 0.06,
+    "category": "consumable",
+    "effects": {
+      "energy": 26,
+      "hydration_cost": 2,
+      "satiety_sec": 120,
+      "never_freezes": true,
+      "trash_kg": 0.005
+    },
+    "stackable": true
+  },
+  "naan": {
+    "id": "naan",
+    "name": "新疆烤馕",
+    "price": 10,
+    "weight_kg": 0.18,
+    "category": "consumable",
+    "effects": {
+      "energy": 44,
+      "hydration_cost": 12,
+      "satiety_sec": 240
+    },
+    "stackable": true
+  },
+  "cherry_tomatoes": {
+    "id": "cherry_tomatoes",
+    "name": "盒装圣女果",
+    "price": 18,
+    "weight_kg": 0.25,
+    "category": "consumable",
+    "effects": {
+      "energy": 10,
+      "hydration": 20,
+      "fatigue_relief": 10,
+      "stress_relief": 24,
+      "fragile_crush": true,
+      "trash_kg": 0.02
+    },
+    "stackable": true
+  },
+  "pocari": {
+    "id": "pocari",
+    "name": "宝矿力水特",
+    "price": 10,
+    "weight_kg": 0.52,
+    "category": "consumable",
+    "effects": {
+      "hydration": 36,
+      "energy": 5,
+      "fatigue_relief": 8,
+      "electrolyte_sec": 180,
+      "trash_kg": 0.03
+    },
+    "stackable": true
+  },
+  "cola": {
+    "id": "cola",
+    "name": "罐装可乐",
+    "price": 6,
+    "weight_kg": 0.35,
+    "category": "consumable",
+    "effects": {
+      "hydration": 18,
+      "energy": 14,
+      "fatigue_relief": 6,
+      "stress_relief": 24,
+      "cold_chill": 0.15,
+      "trash_kg": 0.02
+    },
+    "stackable": true
+  },
+  "redbull": {
+    "id": "redbull",
+    "name": "红牛特饮",
+    "price": 12,
+    "weight_kg": 0.26,
+    "category": "consumable",
+    "effects": {
+      "stamina_boost": 32,
+      "fatigue_relief": 12,
+      "hydration": 8,
+      "unlock_sprint": true,
+      "caffeine_sec": 150,
+      "trash_kg": 0.02
+    },
+    "stackable": true
+  },
+  "glucose": {
+    "id": "glucose",
+    "name": "葡萄糖口服液",
+    "price": 12,
+    "weight_kg": 0.06,
+    "category": "medicine",
+    "effects": {
+      "stamina_boost": 22,
+      "energy": 10,
+      "fatigue_relief": 6,
+      "unlock_sprint": true
+    },
+    "stackable": true
+  },
+  "baiyao_spray": {
+    "id": "baiyao_spray",
+    "name": "云南白药喷雾",
+    "price": 38,
+    "weight_kg": 0.14,
+    "category": "medicine",
+    "effects": {
+      "sprain_spray": true,
+      "painkiller_sec": 300,
+      "risk_relief": 35,
+      "stress_relief": 12
+    },
+    "stackable": true
+  },
+  "bandage_kit": {
+    "id": "bandage_kit",
+    "name": "创可贴绷带",
+    "price": 18,
+    "weight_kg": 0.06,
+    "category": "medicine",
+    "effects": {
+      "light_heal": true,
+      "blister_sec": 300
+    },
+    "stackable": true
+  },
+  "altitude_med": {
+    "id": "altitude_med",
+    "name": "高原安胶囊",
+    "price": 48,
+    "weight_kg": 0.05,
+    "category": "medicine",
+    "effects": {
+      "altitude_sec": 300,
+      "fatigue_relief": 10,
+      "stress_relief": 15
+    },
+    "stackable": true
+  },
+  "disposable_poncho": {
+    "id": "disposable_poncho",
+    "name": "一次性薄雨衣",
+    "price": 8,
+    "weight_kg": 0.06,
+    "category": "outer",
+    "effects": {
+      "rain": 0.55,
+      "wind": 0.1,
+      "fragile_wind": 9.0
+    },
+    "stackable": true
+  },
+  "hiking_poncho": {
+    "id": "hiking_poncho",
+    "name": "专业徒步雨披",
+    "price": 68,
+    "weight_kg": 0.28,
+    "category": "outer",
+    "effects": {
+      "rain": 0.85,
+      "wind": 0.35,
+      "heat": 0.08,
+      "wind_drag": 0.06
+    },
+    "stackable": false
+  },
+  "wool_socks": {
+    "id": "wool_socks",
+    "name": "备用羊毛袜",
+    "price": 55,
+    "weight_kg": 0.08,
+    "category": "medicine",
+    "effects": {
+      "dry_wetness": 0.35,
+      "warm_instant": 0.35,
+      "fatigue_relief": 8,
+      "stress_relief": 12
+    },
+    "stackable": true
+  },
+  "buff_gaiter": {
+    "id": "buff_gaiter",
+    "name": "魔术头巾",
+    "price": 18,
+    "weight_kg": 0.04,
+    "category": "face",
+    "effects": {
+      "heat": 0.14,
+      "wind_bonus": 0.12
+    },
+    "stackable": false
+  },
+  "sunglasses": {
+    "id": "sunglasses",
+    "name": "防风太阳镜",
+    "price": 65,
+    "weight_kg": 0.05,
+    "category": "eyes",
+    "effects": {
+      "glare_shield": true
+    },
+    "stackable": false
+  },
+  "lnt_bag": {
+    "id": "lnt_bag",
+    "name": "无痕垃圾袋",
+    "price": 8,
+    "weight_kg": 0.02,
+    "category": "tool",
+    "effects": {
+      "lnt_pack": true,
+      "phone_shield": true
+    },
+    "stackable": false
+  },
+  "blister_plaster": {
+    "id": "blister_plaster",
+    "name": "防磨水泡贴",
+    "price": 15,
+    "weight_kg": 0.03,
+    "category": "medicine",
+    "effects": {
+      "blister_sec": 360,
+      "fatigue_relief": 6
+    },
+    "stackable": true
+  },
+  "foot_warmer": {
+    "id": "foot_warmer",
+    "name": "足底暖脚贴",
+    "price": 12,
+    "weight_kg": 0.06,
+    "category": "medicine",
+    "effects": {
+      "foot_warmer_sec": 300,
+      "warm_instant": 0.15
+    },
+    "stackable": true
+  },
+  "bike": {
+    "id": "bike",
+    "name": "山地自行车",
+    "price": 380,
+    "weight_kg": 12,
+    "category": "tool",
+    "effects": {
+      "ride": true
+    },
+    "stackable": false
+  },
+  "cold_med": {
+    "id": "cold_med",
+    "name": "999感冒灵",
+    "price": 18,
+    "weight_kg": 0.04,
+    "category": "medicine",
+    "effects": {
+      "cold_relief": 48,
+      "fatigue_relief": 8,
+      "warm_instant": 0.2,
+      "hot_boost_med": true
+    },
+    "stackable": true
+  },
+  "fever_patch": {
+    "id": "fever_patch",
+    "name": "退热贴",
+    "price": 15,
+    "weight_kg": 0.04,
+    "category": "medicine",
+    "effects": {
+      "fever_relief": 55,
+      "stress_relief": 12,
+      "fever_sec": 300
+    },
+    "stackable": true
+  },
+  "oxygen_can": {
+    "id": "oxygen_can",
+    "name": "便携氧气瓶",
+    "price": 55,
+    "weight_kg": 0.16,
+    "category": "medicine",
+    "effects": {
+      "oxygen_dizzy": 45,
+      "stamina_boost": 16,
+      "altitude_sec": 180,
+      "trash_kg": 0.04
+    },
+    "stackable": true
+  },
+  "fengyoujing": {
+    "id": "fengyoujing",
+    "name": "风油精",
+    "price": 6,
+    "weight_kg": 0.02,
+    "category": "medicine",
+    "effects": {
+      "dizzy_relief": 14,
+      "fatigue_relief": 8,
+      "stress_relief": 14
+    },
+    "stackable": true
+  },
+  "splint": {
+    "id": "splint",
+    "name": "铝制折叠夹板",
+    "price": 42,
+    "weight_kg": 0.14,
+    "category": "medicine",
+    "effects": {
+      "splint_fix": true,
+      "stress_relief": 10
+    },
+    "stackable": true
+  },
+  "huoxiang": {
+    "id": "huoxiang",
+    "name": "藿香正气液",
+    "price": 16,
+    "weight_kg": 0.06,
+    "category": "medicine",
+    "effects": {
+      "cold_relief": 25,
+      "dizzy_relief": 12,
+      "fatigue_relief": 12,
+      "stress_relief": 14
+    },
+    "stackable": true
+  },
+  "beanie": {
+    "id": "beanie",
+    "name": "抓绒保暖帽",
+    "price": 35,
+    "weight_kg": 0.06,
+    "category": "head",
+    "effects": {
+      "heat": 0.35,
+      "wind_bonus": 0.06
+    },
+    "stackable": false
+  },
+  "gloves": {
+    "id": "gloves",
+    "name": "防风抓绒手套",
+    "price": 48,
+    "weight_kg": 0.09,
+    "category": "hands",
+    "effects": {
+      "heat": 0.22,
+      "grip_bonus": 0.12
+    },
+    "stackable": false
+  },
+  "stove_kit": {
+    "id": "stove_kit",
+    "name": "高山防风炉头",
+    "price": 145,
+    "weight_kg": 0.42,
+    "category": "tool",
+    "effects": {
+      "stove": true
+    },
+    "stackable": false
+  },
+  "sit_pad": {
+    "id": "sit_pad",
+    "name": "折叠蛋巢坐垫",
+    "price": 18,
+    "weight_kg": 0.04,
+    "category": "tool",
+    "effects": {
+      "rest_heat": 0.35
+    },
+    "stackable": false
+  },
+  "whistle": {
+    "id": "whistle",
+    "name": "高音救生哨",
+    "price": 15,
+    "weight_kg": 0.02,
+    "category": "tool",
+    "effects": {
+      "rescue_boost": 0.28
+    },
+    "stackable": false
+  },
+  "pack_cover": {
+    "id": "pack_cover",
+    "name": "背包防雨罩",
+    "price": 28,
+    "weight_kg": 0.09,
+    "category": "tool",
+    "effects": {
+      "pack_rain_cut": 0.25,
+      "phone_shield": true,
+      "crush_shield": true
+    },
+    "stackable": false
+  },
+  "maidong": {
+    "id": "maidong",
+    "name": "脉动饮料",
+    "price": 7,
+    "weight_kg": 0.5,
+    "category": "consumable",
+    "effects": {
+      "hydration": 32,
+      "energy": 6,
+      "fatigue_relief": 6,
+      "trash_kg": 0.03
+    },
+    "stackable": true
+  },
+  "instant_coffee": {
+    "id": "instant_coffee",
+    "name": "冻干黑咖啡",
+    "price": 12,
+    "weight_kg": 0.03,
+    "category": "consumable",
+    "effects": {
+      "stamina_boost": 20,
+      "fatigue_relief": 10,
+      "caffeine_sec": 120,
+      "coffee_hot": true,
+      "trash_kg": 0.005
+    },
+    "stackable": true
+  },
+  "seaweed_soup": {
+    "id": "seaweed_soup",
+    "name": "紫菜蛋花汤包",
+    "price": 8,
+    "weight_kg": 0.03,
+    "category": "consumable",
+    "effects": {
+      "hydration": 16,
+      "energy": 8,
+      "warm_instant": 0.4,
+      "stress_relief": 16,
+      "soup_hot": true,
+      "trash_kg": 0.005
+    },
+    "stackable": true
+  },
+  "latiao": {
+    "id": "latiao",
+    "name": "魔芋爽辣条",
+    "price": 6,
+    "weight_kg": 0.05,
+    "category": "consumable",
+    "effects": {
+      "energy": 8,
+      "hydration_cost": 5,
+      "stress_relief": 26,
+      "trash_kg": 0.008
+    },
+    "stackable": true
+  },
+  "white_rabbit": {
+    "id": "white_rabbit",
+    "name": "大白兔奶糖",
+    "price": 10,
+    "weight_kg": 0.05,
+    "category": "consumable",
+    "effects": {
+      "energy": 16,
+      "stamina_boost": 8,
+      "stress_relief": 10,
+      "never_freezes": true
+    },
+    "stackable": true
+  },
+  "laoganma": {
+    "id": "laoganma",
+    "name": "挤压装老干妈",
+    "price": 12,
+    "weight_kg": 0.08,
+    "category": "consumable",
+    "effects": {
+      "energy": 10,
+      "hydration_cost": 4,
+      "warm_instant": 0.2,
+      "stress_relief": 14,
+      "chili_sauce": true,
+      "trash_kg": 0.015
+    },
+    "stackable": true
+  },
+  "fake_shell": {
+    "id": "fake_shell",
+    "name": "99元“鸟牌”冲锋衣",
+    "price": 65,
+    "weight_kg": 0.52,
+    "category": "outer",
+    "effects": {
+      "heat": 0.12,
+      "wind": 0.45,
+      "rain": 0.55,
+      "fake_membrane": 40
+    },
+    "stackable": false
+  },
+  "cut_toothbrush": {
+    "id": "cut_toothbrush",
+    "name": "锯柄牙刷",
+    "price": 15,
+    "weight_kg": 0.004,
+    "category": "tool",
+    "effects": {
+      "ul_totem": 4
+    },
+    "stackable": false
+  },
+  "toothpaste": {
+    "id": "toothpaste",
+    "name": "薄荷味牙膏",
+    "price": 6,
+    "weight_kg": 0.08,
+    "category": "consumable",
+    "effects": {
+      "emergency_paste": 3
+    },
+    "stackable": true
+  },
+  "cheap_power_bank": {
+    "id": "cheap_power_bank",
+    "name": "拼单杂牌充电宝",
+    "price": 25,
+    "weight_kg": 0.32,
+    "category": "tool",
+    "effects": {
+      "cheap_backup": 25,
+      "cold_backup": 18
+    },
+    "stackable": false
+  },
+  "pocket_camera": {
+    "id": "pocket_camera",
+    "name": "复古微单相机",
+    "price": 180,
+    "weight_kg": 0.85,
+    "category": "tool",
+    "effects": {
+      "camera_photo": 28
+    },
+    "stackable": false
+  },
+  "folding_umbrella": {
+    "id": "folding_umbrella",
+    "name": "折叠晴雨伞",
+    "price": 25,
+    "weight_kg": 0.28,
+    "category": "tool",
+    "effects": {
+      "umbrella_rain": 0.55,
+      "umbrella_wind_break": 7.0
+    },
+    "stackable": false
+  },
+  "watermelon": {
+    "id": "watermelon",
+    "name": "山顶冰西瓜",
+    "price": 18,
+    "weight_kg": 2.2,
+    "category": "consumable",
+    "effects": {
+      "energy": 12,
+      "hydration": 36,
+      "stress_relief": 22,
+      "fragile_melon": true,
+      "trash_kg": 0.35
+    },
+    "stackable": true
+  },
+  "camp_chair": {
+    "id": "camp_chair",
+    "name": "网红月亮椅",
+    "price": 58,
+    "weight_kg": 0.95,
+    "category": "tool",
+    "effects": {
+      "chair_rest": 0.35
+    },
+    "stackable": false
+  }
+}
