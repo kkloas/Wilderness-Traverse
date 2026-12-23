@@ -4,9 +4,34 @@
 
 **[游戏官网 game.trpg.fun](https://game.trpg.fun/)** | 免费下载 Windows 版, 无需安装 Godot. 网页试玩需邀请码.
 
+## 秦岭九景
+
+**上图是实景参考, 下图是游戏实机.** 试着找找白起庙残墙前的红标小瓶, 再看看拔仙台石屋离崖边有多近.
+
+[逐张看大图和出处](docs/qinling.md) · [启动工程](#第一次出发) · [查看按键](#路上怎么操作)
+
+<p align="center">
+  <a href="docs/images/qinling/01-dayehai.jpg"><img width="32%" src="docs/images/qinling/01-dayehai.jpg" alt="01 大爷海, 上为实景, 下为游戏实机, 环湖岩壁和深蓝湖水"></a>
+  <a href="docs/images/qinling/02-baiqi.jpg"><img width="32%" src="docs/images/qinling/02-baiqi.jpg" alt="02 白起庙遗址, 上为实景, 下为游戏实机, 残墙上方的弧形铁丝和红布"></a>
+  <a href="docs/images/qinling/03-aoshan.jpg"><img width="32%" src="docs/images/qinling/03-aoshan.jpg" alt="03 鳌山导航架, 上为实景, 下为游戏实机, 山顶草甸上的金属架与太阳能板"></a>
+  <br>
+  <a href="docs/images/qinling/04-xipaomaliang.jpg"><img width="32%" src="docs/images/qinling/04-xipaomaliang.jpg" alt="04 西跑马梁, 上为实景, 下为游戏实机, 云雾翻过草甸与碎石交界的山脊"></a>
+  <a href="docs/images/qinling/05-yaowang.jpg"><img width="32%" src="docs/images/qinling/05-yaowang.jpg" alt="05 药王庙, 上为实景, 下为游戏实机, 层叠巨石下的低矮门洞"></a>
+  <a href="docs/images/qinling/06-feijiliang.jpg"><img width="32%" src="docs/images/qinling/06-feijiliang.jpg" alt="06 飞机梁, 上为实景, 下为游戏实机, 斜穿草坡的灰白碎石带"></a>
+  <br>
+  <a href="docs/images/qinling/07-wanxianzhen.jpg"><img width="32%" src="docs/images/qinling/07-wanxianzhen.jpg" alt="07 万仙阵, 上为实景, 下为游戏实机, 山顶成群的石堆"></a>
+  <a href="docs/images/qinling/08-jiuchong.jpg"><img width="32%" src="docs/images/qinling/08-jiuchong.jpg" alt="08 九重石海, 上为实景, 下为游戏实机, 碎石山脊伸入浓雾"></a>
+  <a href="docs/images/qinling/09-baxiantai.jpg"><img width="32%" src="docs/images/qinling/09-baxiantai.jpg" alt="09 拔仙台, 上为实景, 下为游戏实机, 日光下的陡崖和山顶石屋"></a>
+</p>
+
+实景参考中的 01, 03, 06, 09 已去除人物. 游戏对地形, 距离和部分地名做了改编.
+
+<details>
+<summary>更多实机画面 · 云海, 秋林和雪后的秦岭</summary>
+
 [![荒野穿越实机画面, 西跑马梁云海, 大爷海, 鳌山导航架, 鳌山大梁, 红桦坪和雪后的秦岭](docs/images/qinling.png)](https://game.trpg.fun/)
 
-*图为开发版实机画面, 游戏路线经过改编. 六章版源码对应 Windows 5.2026.1220.3, 使用 Godot 4.8 stable 验证.*
+</details>
 
 <p align="center">
   <img src="survival-gp05/art/ruck.png" alt="登山包" width="120">
@@ -17,6 +42,8 @@
 </p>
 
 ## 第一次出发
+
+六章版源码对应 Windows `5.2026.1220.3`, 使用 Godot 4.8 stable 验证.
 
 1. 下载仓库源码并解压, 或运行 `git clone https://github.com/kkloas/Wilderness-Traverse.git`.
 2. 在 [Godot 4.8 stable](https://godotengine.org/download/archive/4.8-stable/) 标准版中导入 [survival-gp05/project.godot](survival-gp05/project.godot). 首次打开请等资源导入完成.
@@ -78,3 +105,4 @@ godot --headless --fixed-fps 60 --path survival-gp05 -- --survival-qa=through --
 - 原创代码和项目文档采用 [MIT](LICENSE).
 - kkloas 自有游戏素材采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). 署名示例和授权范围见 [素材授权](ASSETS.md).
 - 第三方模型, 地表贴图, 高程数据和音频按各自条款使用. 具体来源和改动见 [CREDITS.txt](survival-gp05/dist/CREDITS.txt). 字体授权见 [SIL OFL 1.1](survival-gp05/mobile/TrailSerif-OFL.txt).
+- [秦岭九景](docs/qinling.md) 中的实景照片和视频画面归原权利人所有, 不在上述代码和原创素材许可范围内.
