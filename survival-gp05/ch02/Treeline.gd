@@ -68,12 +68,20 @@ const CAMP := Vector2(264,-83)
 const TREE := Vector2(419,-350)
 const LOOK := Vector2(363,-264)
 const LOG_P := Vector2(314,-273)
-const EXIT := Vector2(490,-510)
-const FW := Vector2(.44721359549996,-.8944271909999)
-const RIGHT := Vector2(.8944271909999,.44721359549996)
+const EXIT := Cross.PASS
+const FW := Cross.UPHILL
+const RIGHT := Cross.ACROSS_PASS
 const JUNCTION:=Vector2(278,-277)
 const WIND_ISLAND:=Vector2(272,-300)
 const WHITE:=Vector2(312,-418)
+const ENCLOSURE:=Vector2(328,-420)
+const SIGHTS:=[
+	["edge","风口",LOOK,9.,"从风口看云海和群山"],
+	["white_slope","白石坡",WHITE,9.,"在白石旁找垒起的石堆"],
+	["baiqi","白起庙遗址",ENCLOSURE,6.5,"白石坡东侧, 残石墙的缺口挂着红布"],
+	["hut","偏冠树",TREE,6.,"看看山风把树冠吹向了哪一边"],
+]
+const WHITE_CAIRN:=WHITE+Vector2(-3.7,2.)
 const CREST:=Vector3(687,280.66,-905)
 var terrain_noise := FastNoiseLite.new()
 var rng := RandomNumberGenerator.new()
@@ -103,6 +111,7 @@ var boot_pos := Vector3.ZERO
 var foot_time := 0.0
 var support := StaticBody3D.new()
 var branch_lengths:=PackedFloat32Array([0.])
+var shortcut:=preload("res://ch01/RootPath.gd").new()
 var wind_exposure:=.10
 var gust_seen:=false
 var gust_clock:=-1.
@@ -146,6 +155,9 @@ func lane(p:Vector2,route:Array,distances:PackedFloat32Array)->Vector3:
 
 func field(p:Vector2,planting:=false)->Vector3:
 	var a:=lane(p,PATH,length)
+	if not planting and not ridge_line.is_empty() and p.distance_squared_to(EXIT)<1600.:
+		a.y=minf(a.y,Cross.gap(p,ridge_line))
+	if not planting and shortcut.bounds.has_point(p):return shortcut.field(p,a)
 	if not planting and Cross.in_gully(p):return Vector3(ground_y(p),maxf(4.,a.y),length[16])
 	if planting and Cross.on_spur(p,6.):
 		var dist:=Cross.gap(p,Cross.SPUR)
@@ -167,9 +179,126 @@ func ground_y(p:Vector2)->float:
 		return h[i]+(h[i+1]-h[i])*tx+(h[i+NX]-h[i])*tz
 	return h[i+NX+1]+(h[i+NX]-h[i+NX+1])*(1.-tx)+(h[i+1]-h[i+NX+1])*(1.-tz)
 
+# Sample the same windward ribs and convergent gullies for tree silhouettes,
+# low shrubs, understorey and ground tint. The 1.5 m grid extends to the crest.
+func _woodland(i:int,p:Vector2,n:Vector3)->Color:
+	var pocket:=(h[i-4]+h[i+4]+h[i-4*NX]+h[i+4*NX])*.25-h[i]
+	var basin:=(h[i-13]+h[i+13]+h[i-13*NX]+h[i+13*NX])*.25-h[i]
+	var lee:=clampf(.13*pocket+.047*basin,-.46,.54)
+	var shade:=clampf(.51+lee-.27*n.z+.15*n.x,0.,1.)
+	var drift:=terrain_noise.get_noise_2d((p.x+.35*p.y)*.61,(p.y-.35*p.x)*.31)
+	var runnel:=smoothstep(.11,.93,pocket+.042*basin+.42*drift)*smoothstep(.025,.21,1.-n.y)
+	var stone:=maxf(runnel,smoothstep(.39,.65,1.-n.y+.13*drift))
+	var limit:=171.+(shade-.5)*41.+drift*29.
+	var forest:=1.-smoothstep(limit-16.,limit+15.,h[i])
+	# A wind scoured saddle separates the two bands of trees on the far spur.
+	var gap:=absf(p.y+359.+.39*(p.x-330.)+drift*22.)
+	var opening:=(1.-smoothstep(12.,39.,gap))*(1.-smoothstep(36.,89.,absf(p.x-298.)))
+	forest*=(1.-.76*opening)*(1.-.91*stone)
+	return Color(forest,stone,shade)
+
+func woodland_at(p:Vector2)->Color:
+	var cell:=Vector2i(((p-ORIGIN)/STEP).round())
+	return col[cell.y*NX+cell.x]
+
+# Beyond the saddle this mesh is scenery. Resample the actual northern
+# survey into the forest grid, including the walkable overlap and trail mask.
+const RIDGE_ROW:=360
+const EAST_ROW:=422 # Last complete z strip (-397 m) before the alpine survey ends.
+var ridge_line:=PackedVector2Array()
+var ridge_path:Callable
+var ridge_extent:Vector2
+
+func ridge_view()->PackedVector2Array:
+	var data:Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://ch03/env/lines.json"))
+	var origin:=Vector2(data.x0,data.z0)
+	var width:=int(data.nx)
+	var count:=width*int(data.nz)
+	var file:=FileAccess.open("res://ch03/env/relief.bin",FileAccess.READ)
+	var heights:=file.get_buffer(count*4).to_float32_array()
+	preload("res://ch03/Ridge.gd").carve_foothills(heights,width,origin)
+	var masks:=file.get_buffer(count*2)
+	ridge_extent=Vector2(width-1,int(data.nz)-1)*.5
+	for point:Array in data.main:ridge_line.append(Vector2(point[0],point[1]))
+	ridge_path=func(point:Vector2)->float:
+		var cell:=(point-origin).round()
+		return masks[int(cell.x+width*cell.y)]*(8./255.)
+	var uv:=PackedVector2Array()
+	uv.resize(NX*(EAST_ROW+1))
+	uv.fill(Vector2(8.,0.))
+	for z in range(EAST_ROW+1):
+		for x in range(NX):
+			var p:=ORIGIN+Vector2(x,z)*STEP
+			var d:=p-origin
+			if d.x<0. or d.x>=width-1 or d.y<0. or d.y>=int(data.nz)-1:continue
+			var a:=floori(d.x)+floori(d.y)*width
+			var t:=d-d.floor()
+			var north:=lerpf(heights[a],heights[a+1],t.x)
+			var south:=lerpf(heights[a+width],heights[a+width+1],t.x)
+			# Keep the high eastern buttress on the same slope as chapter 3.
+			# Fall back to the forest bed in the hollow below its last spur.
+			var east:=smoothstep(530.,587.,p.x)
+			var collar:=lerpf(smoothstep(-493.,-462.,p.y),smoothstep(-442.,-397.,p.y),east)
+			var blend:=smoothstep(0.,52.,d.x)*(1.-collar)
+			var i:=z*NX+x
+			h[i]=Cross.saddle(p,lerpf(h[i],lerpf(north,south,t.y),blend))
+			var sample:=roundi(d.x)+roundi(d.y)*width
+			uv[i]=Vector2(masks[sample]*(8./255.),masks[sample+count]/255.)
+	return uv
+
+# Cut two oblique drainages below the open crest. The exposed ribs break
+# into smaller shelves downhill, outside all trail and landmark buffers.
+func _heath_relief()->void:
+	for z in range(371,464):
+		for x in range(110,279):
+			var p:=ORIGIN+Vector2(x,z)*STEP
+			var w:=smoothstep(-473.,-444.,p.y)*(1.-smoothstep(-378.,-336.,p.y))
+			w*=smoothstep(270.,305.,p.x)*(1.-smoothstep(481.,523.,p.x))
+			if w<=0.:continue
+			w*=smoothstep(12.,29.,field(p,true).y)
+			w*=smoothstep(16.,29.,p.distance_to(ENCLOSURE))*smoothstep(17.,33.,p.distance_to(TREE))
+			w*=smoothstep(11.,23.,seg(p,JUNCTION,WHITE).x)
+			if w<=0. or fjord(p):continue
+			var v:=p.y+418.
+			var broken:=terrain_noise.get_noise_2dv(p*1.36)
+			var axis:=p.x-383.-.53*v+5.8*broken
+			var chute:=minf(absf(axis),absf(axis-24.+.26*v))
+			var cut:=1.-smoothstep(1.,10.+.03*v,chute)
+			var ledge:=terrain_noise.get_noise_2d(axis*.98,v*.46)
+			var lip:=1.-smoothstep(.04,.31,absf(ledge-.13))
+			var grit:=terrain_noise.get_noise_2dv(p*3.44)
+			h[z*NX+x]+=w*(2.2*broken+1.55*lip-5.3*cut+.67*grit)
+
+# The legacy grid folded upwards at its last rows to mask an empty sky.
+# Continue the eastern ravine onto the same DEM as the forest below. Only
+# the terrain beyond the last crossing is changed, never the trail collar.
+func _eastern_valley()->void:
+	var data:=FileAccess.get_file_as_bytes("res://ch01/env/hills.bin").to_float32_array()
+	for z in range(395,NZ):
+		for x in range(228,NX):
+			var p:=ORIGIN+Vector2(x,z)*STEP
+			var weight:=smoothstep(504.,568.,p.x)*smoothstep(-437.,-332.,p.y)
+			# Soften the upturned outer corners before joining the valley.
+			weight=maxf(weight,smoothstep(447.,519.,p.x)*smoothstep(-109.,-61.,p.y))
+			weight=maxf(weight,smoothstep(778.,816.,p.x)*smoothstep(-436.,-370.,p.y))
+			var uv:=(p+Vector2(720.,859.))/6.
+			var i:=int(uv.y)*322+int(uv.x)
+			var f:=uv-uv.floor()
+			var a:=lerpf(data[i],data[i+1],f.x)
+			var b:=lerpf(data[i+322],data[i+323],f.x)
+			var rough:=terrain_noise.get_noise_2dv(p*.63)
+			var side:=p.x-633.-.42*(p.y+330.)+17.*rough
+			var channel:=1.-smoothstep(3.,82.,absf(side))
+			var scar:=1.-smoothstep(1.,19.,absf(side-49.-.36*(p.y+297.)))
+			var bed:=lerpf(a,b,f.y)-channel*34.-scar*11.+rough*13.
+			h[z*NX+x]=lerpf(h[z*NX+x],bed,weight)
+
 func ground() -> void:
 	h=FileAccess.get_file_as_bytes("res://ch02/env/treeline.bin").to_float32_array()
 	assert(h.size()==NX*NZ)
+	var ridge_uv:=ridge_view()
+	_heath_relief()
+	_eastern_valley()
 	for z in range(631,NZ):
 		for x in range(86,112):
 			h[z*NX+x]=Cross.approach(ORIGIN+Vector2(x,z)*STEP,h[z*NX+x])
@@ -178,10 +307,16 @@ func ground() -> void:
 		for x in range(162,205):
 			var p:=ORIGIN+Vector2(x,z)*STEP
 			h[z*NX+x]=Runout.surface(p,h[z*NX+x])
+	for z in range(536,575):
+		for x in range(131,159):
+			var p:=ORIGIN+Vector2(x,z)*STEP
+			h[z*NX+x]=shortcut.bed.ground(shortcut,p,h[z*NX+x])
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var triangles := PackedInt32Array()
 	vertices.resize(h.size()); normals.resize(h.size())
+	col.resize(h.size())
+	col.fill(Color(0.,0.,.5))
 	triangles.resize((NX-1)*(NZ-1)*6)
 	for z in NZ:
 		for x in NX:
@@ -192,6 +327,8 @@ func ground() -> void:
 		for x in NX:
 			var i:=z*NX+x
 			normals[i]=Vector3(h[i-1 if x>0 else i]-h[i+1 if x<NX-1 else i],2.*STEP,h[i-NX if z>0 else i]-h[i+NX if z<NZ-1 else i]).normalized()
+			if x>=13 and x<NX-13 and z>=280 and z<NZ-13:
+				col[i]=_woodland(i,Vector2(vertices[i].x,vertices[i].z),normals[i])
 	var k:=0
 	for z in NZ-1:
 		for x in NX-1:
@@ -203,11 +340,48 @@ func ground() -> void:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX]=vertices
 	arrays[Mesh.ARRAY_NORMAL]=normals
-	arrays[Mesh.ARRAY_INDEX]=triangles
-	
+	arrays[Mesh.ARRAY_COLOR]=col
+	var preview:=DisplayServer.get_name()!="headless" or "--full" in OS.get_cmdline_user_args()
+	var alpine:=PackedInt32Array()
+	if preview:
+		# Follow the base of the eastern spur rather than cutting straight
+		# across the exposed face. Each terrain triangle belongs to one side.
+		var row:=(NX-1)*6
+		alpine=triangles.slice(0,RIDGE_ROW*row)
+		var trees:=PackedInt32Array()
+		for z in range(RIDGE_ROW,EAST_ROW):
+			var edge:=lerpf(526.,616.,smoothstep(RIDGE_ROW,EAST_ROW,z))
+			var split:=z*row+roundi((edge-ORIGIN.x)/STEP)*6
+			trees.append_array(triangles.slice(z*row,split))
+			alpine.append_array(triangles.slice(split,(z+1)*row))
+		trees.append_array(triangles.slice(EAST_ROW*row))
+		arrays[Mesh.ARRAY_INDEX]=trees
+	else:
+		arrays[Mesh.ARRAY_INDEX]=triangles
+
 	var mesh:=ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	mesh.surface_set_material(0,highland.surface(self))
+	if preview:
+		var ridge:=preload("res://ch03/env/Skyline.gd").alpine_material(highland.field_tex)
+		if ridge.shader!=preload("res://mobile/Highland.gdshader"):
+			ridge.set_shader_parameter("granite_normal",preload("res://surfaces/lichen_rock_nor_gl.jpg"))
+			ridge.set_shader_parameter("granite_arm",preload("res://surfaces/lichen_rock_arm.jpg"))
+			ridge.set_shader_parameter("pass_origin",ORIGIN)
+			ridge.set_shader_parameter("survey_step",STEP)
+			var elevation:=Image.create_from_data(NX,NZ,false,Image.FORMAT_RF,h.to_byte_array())
+			ridge.set_shader_parameter("pass_elevation",ImageTexture.create_from_image(elevation))
+		arrays[Mesh.ARRAY_VERTEX]=vertices.slice(0,ridge_uv.size())
+		arrays[Mesh.ARRAY_NORMAL]=normals.slice(0,ridge_uv.size())
+		arrays[Mesh.ARRAY_COLOR]=null
+		arrays[Mesh.ARRAY_TEX_UV]=ridge_uv
+		arrays[Mesh.ARRAY_INDEX]=alpine
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		mesh.surface_set_material(1,ridge)
+		const Ridge=preload("res://ch03/Ridge.gd")
+		var ranges:=Ridge.build_ranges(self,highland.field_tex,ridge_extent,Ridge.RANGE_CENTER,335.,Vector2.ZERO,true)
+		highland.ridge_materials.assign([ridge,ranges])
+		highland.woodland_materials.append_array(highland.ridge_materials)
 	var node:=MeshInstance3D.new()
 	node.mesh=mesh
 	add_child(node)
@@ -252,12 +426,15 @@ func at(p:Vector2,dy:=0.)->Vector3:
 	return Vector3(p.x,ground_y(p)+dy,p.y)
 
 func rock(p:Vector2,size:Vector3,yaw:float,tint:float,kind:=1,solid:=true)->void:
+	if shortcut.clear_lane(p,2.):return
 	var b:=Basis(Vector3.UP,yaw)
 	var c:=Color(tint,tint*.997,tint*.96)
 	var pos:=at(p,size.y*.29)
 	var scale1:=Vector3(size.x/1.16,size.y/.41,size.z/.94)
 	pine.group("slab"+str(kind%3),Transform3D(b.scaled_local(scale1),pos),c)
-	if solid:hit_box(at(p,size.y*.43),size*Vector3(.76,.94,.76),b)
+	if solid:
+		hit_box(at(p,size.y*.43),size*Vector3(.76,.94,.76),b)
+		support.get_child(-1).set_meta("scramble",true)
 
 func landmarks()->void:
 	pine=preload("res://ch02/landmarks/Woodlands.gd").new(self)
@@ -265,7 +442,7 @@ func landmarks()->void:
 	Cross.post(self,Vector2(271.1,-94.6),"林线   /   盆景原",-.15)
 	Cross.post(self,Vector2(392.9,-304.),"沟口  /  下撤",-.56)
 	var t:=MeshInstance3D.new()
-	t.mesh=pine.asset("witness")
+	t.mesh=pine.bent_tree()
 	t.name="LastPine"
 	t.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	t.position=at(TREE);t.rotation.y=-.57
@@ -278,9 +455,13 @@ func landmarks()->void:
 	hit_box(at(CAMP,.75)+Vector3(0,0,-1.44),Vector3(4.9,1.57,.14))
 	rock(Vector2(275.4,-93.3),Vector3(1.45,1.08,.95),-.21,1.97)
 	rock(Vector2(276.5,-93.5),Vector3(.91,.72,.73),.06,1.75,0)
+	rock(LOOK+Vector2(0.,5.6),Vector3(2.24,.87,1.93),.09,1.57,2)
 	rock(WHITE,Vector3(3.72,3.9,2.),.23,2.3,2)
 	rock(WHITE+Vector2(2.6,-.4),Vector3(1.77,2.42,1.48),-.13,1.86,0)
+	preload("res://surfaces/RidgeRelics.gd").new(highland.masonry,48112).ruin(self,ENCLOSURE)
 	preload("res://ch02/env/Threshold.gd").new().build(self,highland)
+	ridge_path=Callable()
+	ridge_line.resize(70)
 	var surveyor:=preload("res://ch03/env/SurveyRig.gd").new()
 	add_child(surveyor)
 	surveyor.build()
@@ -319,6 +500,7 @@ func _wind_island()->void:
 		var base:=at(p,.52+1.24*tier-.14*absf(col-2) if tier<2 else 3.04)
 		pine.group("slab"+str(i%3),Transform3D(pose.scaled_local(size/Vector3(1.16,.41,.94)),base),Color(2.12,2.11,2.17))
 		hit_box(base,size*Vector3(.77,.86,.78),pose)
+		support.get_child(-1).set_meta("scramble",true)
 	for i in 46:
 		var p:=island+Vector2.from_angle(local.randf()*TAU)*local.randf_range(3.7,12.)
 		if field(p,true).y<2.45 or fjord(p):continue
@@ -376,6 +558,119 @@ func _wind_island()->void:
 		pine.group("slab"+str(i%3),Transform3D(wedge.scaled_local(Vector3(k,k*1.28,k*.73)),foot),Color(.87,.86,.85))
 	pine.windward(self)
 
+# Keep the existing trunks and their independent collision proxies. Above the
+# old stand, sheltered folds support dark fingers of fir, then only krummholz.
+# Timber advances as broken fingers on the two sides of each drainage.
+# The high stand on the west shoulder frames the grassy opening beyond it.
+func _sheltered_firs(local:RandomNumberGenerator)->void:
+	for axis:Vector4 in [
+			Vector4(380,-330,383,-351),Vector4(382,-339,393,-347),
+			Vector4(394,-323,399,-346),Vector4(427,-307,435,-328),
+			Vector4(447,-296,450,-320),Vector4(442,-313,455,-343),
+			Vector4(464,-320,465,-357),Vector4(481,-300,491,-318),
+			Vector4(360,-315,340,-308),Vector4(363,-318,329,-330),
+			Vector4(359,-342,338,-354),Vector4(354,-347,343,-374),
+			Vector4(374,-335,363,-361),Vector4(334,-378,324,-365),
+			Vector4(324,-446,344,-451),Vector4(307,-443,303,-427)]:
+		var start:=Vector2(axis.x,axis.y)
+		var end:=Vector2(axis.z,axis.w)
+		var side:=start.direction_to(end).orthogonal()
+		for j in 117:
+			var t:=local.randf_range(-.21,1.18)
+			var reach:=local.randfn(.0,6.-3.2*t)
+			var q:=start.lerp(end,t)+side*(reach+2.2*sin(t*4.3+axis.x))
+			if fjord(q) or Cross.in_gully(q) or q.distance_to(TREE)<12.5 or field(q,true).y<6.6:continue
+			var fit:=woodland_at(q)
+			if fit.g>.83 and local.randf()>.13:continue
+			var fringe:=smoothstep(.0,1.,.93-.63*t+.62*(fit.b-.5)-.029*absf(reach))
+			var size:=local.randf_range(.7,1.21)
+			var hue:=local.randf_range(.54,.95)
+			var pose:=Basis(Vector3.UP,local.randf()*TAU)
+			if fringe<.26 and j%4==0:
+				var young:=Vector3(1.36,.56,1.11)*size
+				pine.group("bund"+str(j%3),Transform3D(pose.scaled_local(young),at(q,-.12)),Color(.71,.89,.59)*hue)
+			else:
+				var height:=(3.2+8.4*fringe)*size
+				var width:=size*(.57+.68*fringe)
+				pose.y+=Vector3(.23,0.,.1)*(1.-fringe)
+				var bulk:=Vector3(width,height/16.,width*.86)
+				pine.group("far20",Transform3D(pose.scaled_local(bulk),at(q,-.27)),Color(.64,.86,.72)*hue)
+
+# Scatter angular flakes on the actual talus cuts. Follow the local grade,
+# avoid the living trees' sight lines, and keep all loose stones off the tread.
+func _wash(local:RandomNumberGenerator)->void:
+	for i in 9200:
+		var p:=Vector2(local.randf_range(309.,468.),local.randf_range(-450.,-304.))
+		var scree:=woodland_at(p).g
+		if scree<.39 or local.randf()>scree or field(p,true).y<3.7:continue
+		if Cross.in_gully(p) or p.distance_to(TREE)<6.8 or p.distance_to(WHITE)<7.1:continue
+		var fall:=Vector2(ground_y(p-Vector2.RIGHT)-ground_y(p+Vector2.RIGHT),
+				ground_y(p-Vector2.DOWN)-ground_y(p+Vector2.DOWN))*.5
+		var yaw:=-fall.angle()+local.randfn(0.,.42)
+		var t:=Basis(Vector3.UP,yaw)*Basis(Vector3.FORWARD,atan(fall.length())+local.randfn(0.,.19))
+		var r:=local.randf_range(.31,1.57)*(.62+.47*scree)
+		var size:=Vector3(1.17,local.randf_range(.51,1.12),.84)*r
+		var hue:=local.randf_range(.77,1.56)
+		pine.group("slab"+str(i%3),Transform3D(t.scaled_local(size),at(p,-.046*r)),Color(hue,hue*.96,hue*.88))
+
+	# The lee sides of the cuts hold small fans of broken flakes. Lower,
+	# sheltered fringes alternate stones with spreading scrub and stunted fir.
+	for i in 197:
+		var p:=Vector2(local.randf_range(328.,440.),local.randf_range(-458.,-377.))
+		var fall:=Vector2(ground_y(p-Vector2.RIGHT)-ground_y(p+Vector2.RIGHT),
+				ground_y(p-Vector2.DOWN)-ground_y(p+Vector2.DOWN))*.5
+		if fall.length()<.29 or field(p,true).y<9. or p.distance_to(ENCLOSURE)<15.:continue
+		var along:=fall.normalized()
+		var side:=along.orthogonal()
+		var normal:=Vector3(fall.x,1.,fall.y).normalized()
+		var bed:=Basis(Quaternion(Vector3.UP,normal))
+		var scree:=woodland_at(p).g>.38 or fall.length()>.83
+		for j in 11:
+			var reach:=local.randf_range(-1.,5.)
+			var q:=p+along*reach+side*local.randfn(0.,1.24+.16*reach)
+			if field(q,true).y<5.4 or fjord(q) or q.distance_to(ENCLOSURE)<10.:continue
+			var turn:=Basis(Vector3.UP,-side.angle()+local.randfn(0.,.55))
+			var k:=local.randf_range(.38,1.38)
+			if scree and j%4!=1:
+				var r:=(1.-.13*reach)*k
+				var size:=Vector3(1.27,1.11,.91)*r
+				pine.group("slab"+str(i%3),Transform3D((bed*turn).scaled_local(size),at(q,-.09*r)),Color(1.78,1.81,1.84))
+			elif not scree and j==0 and ground_y(q)<194.:
+				turn.y+=Vector3(.33,0.,.14)
+				pine.group("far20",Transform3D(turn.scaled_local(Vector3(.44,.23,.39)*k),at(q,-.16)),Color(.62,.81,.74))
+			else:
+				var size:=Vector3(1.61,1.51,1.35)*k
+				pine.group("bramble",Transform3D(turn.scaled_local(size),at(q,-.06)),Color(.82,.98,.75))
+
+func _timberline()->void:
+	var local:=RandomNumberGenerator.new()
+	local.seed=860011
+	for i in 9600:
+		var p:=Vector2(local.randf_range(191.,562.),local.randf_range(-510.,-215.))
+		var habitat:=woodland_at(p)
+		var pockets:=habitat.r
+		var density:=pockets*(.52+.48*habitat.b)
+		var fringe:=smoothstep(174.,192.,p.x)*(1.-smoothstep(507.,562.,p.x))
+		fringe*=smoothstep(-510.,-455.,p.y)*(1.-smoothstep(-267.,-215.,p.y))
+		# Interlock with the original stand instead of doubling its density.
+		var overlap:=(1.-smoothstep(-324.,-287.,p.y))+smoothstep(406.,461.,p.x)
+		density*=fringe*clampf(overlap,.18,1.)
+		if local.randf()>.62*density or fjord(p) or Cross.in_gully(p):continue
+		if field(p,true).y<8.5 or p.distance_to(TREE)<14. or p.distance_to(WIND_ISLAND)<9.:continue
+		var crown:=local.randf_range(.72,1.24)
+		var yaw:=local.randf_range(-.94,.36)
+		var tone:=local.randf_range(.53,.94)
+		if pockets>.54 and habitat.g<.51:
+			var height:=lerpf(3.7,12.7,smoothstep(.34,1.,pockets))*crown
+			var width:=clampf(.61*sqrt(height/10.),.28,.78)
+			var pose:=Basis(Vector3.UP,yaw+float(i%5)*1.09)
+			pose.y+=Vector3(.19,0.,.08)*(1.-pockets)
+			var scale_tree:=Vector3(width/.69,height/16.,width/.69)
+			pine.group("far20",Transform3D(pose.scaled_local(scale_tree),at(p,-.18)),Color(.79,.93,.89)*tone)
+		else:
+			var pose:=Basis(Vector3.UP,yaw).scaled_local(Vector3(1.38,.47+pockets,.74)*crown)
+			pine.group("bund"+str(i%3),Transform3D(pose,at(p,-.11)),Color(.81,.89,.65)*tone)
+
 func woods()->void:
 	# Correlated stands on the shady flank. Leave the B window and C re-entry dark/light contrast untouched.
 	var n:=0
@@ -400,16 +695,29 @@ func woods()->void:
 		var near:=info.y<26.
 		var girth:=rng.randf_range(.47,.86)*pow(size/12.,.59)
 		var angle:=rng.randf()*TAU
-		if p.distance_to(Cross.SEAM)<27. or Cross.gap(p,Cross.APPROACH)<3.7 or Cross.in_gully(p):continue
+		if Cross.forest_edge(p)<27. or Cross.gap(p,Cross.APPROACH)<3.7 or Cross.in_gully(p):continue
 		# Sample a 12 m cross-slope profile, independently of collision size.
 		var west:=ground_y(p-Vector2(6.,0.));var east:=ground_y(p+Vector2(6.,0.))
 		var north:=ground_y(p-Vector2(0.,6.));var south:=ground_y(p+Vector2(0.,6.))
 		var hollow:=clampf(((west+east+north+south)*.25-y)*.22,-.23,.22)
 		var aspect:=clampf((north-south+west-east)*.012,-.09,.09)
 		var crown:=clampf(1.+hollow+aspect-.09*smoothstep(123.,161.,y),.72,1.19)
-		if y<131.+sample*9.:kind=1
+		var habitat:=woodland_at(p)
+		var exposure:=smoothstep(122.,166.,y)*(1.-habitat.r)
+		crown*=1.-.33*exposure
+		# Copper birch in mixed woods and dark, irregular fir clumps above.
+		if y<132.+sample*11.-7.*habitat.b:kind=1
+		elif habitat.r>.54 and habitat.b>.55:kind=2
+		# Young trees under two breaks in the canopy. Leave their trunks
+		# collidable and reduce both mesh and collision height together.
+		if shortcut.bounds.has_point(p):
+			var sunlight:=minf(p.distance_to(Vector2(309,-187)),p.distance_to(Vector2(321,-205)))
+			var clearing:=1.-smoothstep(4.,9.,sunlight)
+			if clearing>.26:kind=1
+			size*=1.-clearing*.49
+			girth*=1.-clearing*.53
 		pine.plant(at(p,-.08),kind,size*crown,girth*lerpf(1.14,1.,crown-.6),angle,near)
-		if near:hit_box(at(p,size*.31),Vector3(.43,size*.67,.43))
+		if near and not shortcut.clear_lane(p,2.):hit_box(at(p,size*.31),Vector3(.43,size*.67,.43))
 		n+=1
 	# Broken islands, with three distinct windswept silhouettes on each flank of D2.
 	for core in [Vector2(267,-305),Vector2(250,-319),Vector2(262,-358),Vector2(282,-369),Vector2(286,-391),Vector2(295,-337),Vector2(319,-367),Vector2(331,-399),Vector2(364,-381),Vector2(378,-402),Vector2(391,-372),Vector2(320,-298),Vector2(339,-279),Vector2(289,-280),Vector2(305,-421),Vector2(229,-342)]:
@@ -422,8 +730,11 @@ func woods()->void:
 				continue
 			var b:=Basis(Vector3.UP,rng.randf_range(-.65,.25)).scaled_local(Vector3(s,s*rng.randf_range(.7,1.3),s))
 			var crown_h:=lerpf(.34,1.,smoothstep(5.,9.,p.distance_to(WIND_ISLAND)))
-			b=b.scaled(Vector3(1.,crown_h,1.))
-			pine.group("bund"+str(j%3),Transform3D(b,at(p)),Color.WHITE.darkened(rng.randf()*.3))
+			var cover:=woodland_at(p)
+			var top:=.64+.57*cover.r+.22*cover.b
+			b=b.scaled(Vector3(1.08,crown_h*top,.92))
+			var bronze:=Color(.85,.78,.53).lerp(Color(.68,.83,.72),cover.r)
+			pine.group("bund"+str(j%3),Transform3D(b,at(p,-.06)),bronze.darkened(rng.randf()*.3))
 			hit_box(at(p,.56*s*crown_h),Vector3(.64,1.13*crown_h,.67)*s)
 	for j in 16300:
 		var route:Array=FORK if j%6==0 else PATH
@@ -436,24 +747,29 @@ func woods()->void:
 		var rot:=Basis(Vector3.UP,rng.randf()*TAU)
 		var s:=rng.randf_range(.42,1.34)
 		var tint:=Color(1.,.93,.79).darkened(rng.randf()*.3)
+		# The canopy, litter and rocks at the old camp turn come from
+		# Crossing on both maps. Keep later scatter on the same seed.
+		var shared:=p.distance_squared_to(Cross.STATION[1])<22.*22.
 		if eu<2.8 or (dist<.9 and j%4==3):
+			if shared:continue
 			pine.group("litter",Transform3D(rot.scaled_local(Vector3.ONE*s*.63),at(p,.016)),tint)
 		elif dist>.85 and j%4==0:
 			var w:=minf(s*rng.randf_range(.13,1.65),dist-.72)
 			if w>1.4 and dist>3.4 and not fjord(p):
-				rock(p,Vector3(.94,.47,.83)*w,rng.randf()*TAU,rng.randf_range(.75,1.5),j)
-			else:pine.group("slab"+str(j%3),Transform3D(rot.scaled_local(Vector3(w,w*.73,w)),at(p,-.084*w)),tint)
+				var angle:=rng.randf()*TAU
+				var shade:=rng.randf_range(.75,1.5)
+				if not shared:rock(p,Vector3(.94,.47,.83)*w,angle,shade,j)
+			elif not shared:pine.group("slab"+str(j%3),Transform3D(rot.scaled_local(Vector3(w,w*.73,w)),at(p,-.084*w)),tint)
+		elif shared:continue
 		elif dist>2.25 and j%9==2 and p.x<406.:
 			pine.group("bramble",Transform3D(rot.scaled_local(Vector3.ONE*s*1.74),at(p)),tint)
 		elif dist>.89:
 			pine.group("tuft",Transform3D(rot.scaled_local(Vector3.ONE*s*1.23),at(p)),tint)
-	# Darker pine stands on the isolated shady folds (visible from B and F).
-	for j in 2550:
-		var p:=Vector2(rng.randf_range(276.,454.),rng.randf_range(-372.,-298.))
-		var y:=ground_y(p)
-		if y>170. or field(p,true).y<7.9 or fjord(p) or terrain_noise.get_noise_2dv(p)<-.27:continue
-		var size:=rng.randf_range(4.5,10.)*(1.-.61*smoothstep(132.,170.,y))
-		pine.plant(at(p,-.14),2,size,rng.randf_range(.42,.65),rng.randf()*TAU,false)
+	_timberline()
+	var seedling:=RandomNumberGenerator.new()
+	seedling.seed=4811
+	_sheltered_firs(seedling)
+	_wash(seedling)
 	# Natural proscenium: a pair of evergreen trunks and a lower bronze birch
 	# bracketing the same tree across the hollow; no screen-space arrow or camera trick.
 	var view:=(TREE-LOOK).normalized()
@@ -489,7 +805,7 @@ func setup_player()->void:
 	camera.position.y=1.65
 	camera.fov=53.
 	camera.near=.065
-	camera.far=1280.
+	camera.far=2250.
 	player.add_child(camera)
 	add_child(player)
 	boot_pos=at(p2(PATH[0])-Vector2(2,-8).normalized()*6.,.10)
@@ -511,18 +827,7 @@ func media()->void:
 	audio.max_distance=66.;audio.unit_size=10.;audio.volume_db=-23
 	audio.stream=preload("res://sound/stone.wav")
 	add_child(feet);feet.stream=preload("res://sound/tread.wav");feet.volume_db=-20.
-	# One bus per active chapter, released on transition; shielding rolls off treble as well as gain.
-	wind_bus_name=StringName("TreeWind_"+str(get_instance_id()))
-	AudioServer.add_bus()
-	var bus:=AudioServer.bus_count-1
-	AudioServer.set_bus_name(bus,wind_bus_name)
-	if AudioServer.get_bus_index(&"Ambience")!=-1:AudioServer.set_bus_send(bus,&"Ambience")
-	wind_filter.cutoff_hz=1100.
-	AudioServer.add_bus_effect(bus,wind_filter)
-	wind.bus=wind_bus_name
 	add_child(wind);wind.stream=preload("res://sound/treeline_wind.wav");wind.volume_db=-32.
-	if not timed:
-		wind.play()
 	var layer:=CanvasLayer.new()
 	add_child(layer);layer.add_child(prompt)
 	prompt.position=Vector2(18,17)
@@ -555,20 +860,36 @@ func accept_handoff(state:Dictionary)->void:
 	nav_timer=3.
 	highland.flow(0.,-1.)
 
-func _ready()->void:
+func prepare_terrain()->void:
 	terrain_noise.seed=43217;terrain_noise.frequency=.044
 	rng.seed=197746
 	length.append(0.)
 	for i in range(1,PATH.size()):length.append(length[-1]+PATH[i].distance_to(PATH[i-1]))
 	for i in range(1,FORK.size()):branch_lengths.append(branch_lengths[-1]+FORK[i].distance_to(FORK[i-1]))
+	shortcut.setup(self,true)
+	add_child(support)
+	ground();lighting();landmarks();woods();media();setup_player()
+	shortcut.build(self)
+
+func _ready()->void:
 	var args:=OS.get_cmdline_user_args()
 	timed=Scenario.qa=="through" or "--walk" in args or "--fork" in args or Array(args).any(func(s:String)->bool:return s.begins_with("--shots="))
 	auto_branch="--fork" in args
 	fast="--run" in args
 	wait_test="--hold" in args
 	reverse_test="--reverse" in args
-	add_child(support)
-	ground();lighting();landmarks();woods();media();setup_player()
+	if h.is_empty():prepare_terrain()
+	# One bus per active chapter, released on transition; shielding rolls off treble as well as gain.
+	wind_bus_name=StringName("TreeWind_"+str(get_instance_id()))
+	AudioServer.add_bus()
+	var bus:=AudioServer.bus_count-1
+	AudioServer.set_bus_name(bus,wind_bus_name)
+	if AudioServer.get_bus_index(&"Ambience")!=-1:AudioServer.set_bus_send(bus,&"Ambience")
+	wind_filter.cutoff_hz=1100.
+	AudioServer.add_bus_effect(bus,wind_filter)
+	wind.bus=wind_bus_name
+	highland.flow(0.,-1.)
+	if not timed and not Scenario.enabled():wind.play()
 	if Scenario.enabled() and not timed:
 		var herd:=preload("res://ch02/landmarks/TakinHerd.gd").new()
 		herd.name="TakinHerd"
@@ -656,7 +977,10 @@ func _physics_process(delta:float)->void:
 			else:
 				held=true
 				print("WAIT sim_seconds=",hold_timer," exposure=",wind_exposure)
-		auto_stall=auto_stall+delta if d>=last_dist-.003 and speed>.01 else 0.
+		# A loaded survival walker can take a timed rest on the final climb.
+		# Count only unplanned stops against the traversal watchdog.
+		var resting:=Scenario.qaa and Scenario.rest_until>0.
+		auto_stall=auto_stall+delta if not resting and d>=last_dist-.003 and speed>.01 else 0.
 		last_dist=d
 		if d<.26 and speed>.01:
 			print("WP ",auto_idx," t=",snappedf(auto_elapsed,.01)," pos=",player.position," exposure=",snappedf(wind_exposure,.01))
@@ -688,6 +1012,8 @@ func _physics_process(delta:float)->void:
 	player.velocity.y=-.4 if player.is_on_floor() else player.velocity.y-18.*delta
 	if Scenario.enabled():Scenario.trail.drive(delta)
 	player.move_and_slide()
+	if not timed:
+		Cross.guard_pass(player,false,Scenario.enabled() and (Scenario.rescue.stage!="" or Scenario.core.state.down),Scenario.full_route,from_point)
 	if Scenario.enabled():Scenario.trail.resolve(delta)
 	var p:=p2(player.position)
 	if Scenario.enabled():
@@ -705,7 +1031,7 @@ func _physics_process(delta:float)->void:
 	if not gust_seen and p.distance_to(LOOK)<12.:
 		gust_seen=true;gust_clock=0.
 	if gust_seen:gust_clock+=delta
-	if m>601. and m<711. and not fog_started and state.y<13.:
+	if not Scenario.enabled() and m>601. and m<711. and not fog_started and state.y<13.:
 		fog_started=true;fog_timer=0.
 	if fog_timer>=0.:fog_timer+=delta
 	var target:=wind_at(p,m)
@@ -714,9 +1040,15 @@ func _physics_process(delta:float)->void:
 	wind_exposure=lerpf(wind_exposure,target,1.-exp(-delta*2.7))
 	highland.clear_view=smoothstep(691.,726.,m)
 	highland.flow(delta,fog_timer)
-	if Scenario.enabled():prompt.hide()
-	var along:=(p-EXIT).dot(FW)
-	if not cleared and along>=0. and along<4. and absf((p-EXIT).dot(RIGHT))<1.81:
+	var gate_open:=true
+	if Scenario.enabled():
+		prompt.hide()
+		if not timed:Campaign.check_return(self,from_point,p)
+		# Do not consume the one-shot gate signal while transfers are blocked.
+		gate_open=Scenario.rescue.stage=="" and not Scenario.core.state.down
+	var pass_pos:=Cross.pass_frame(p)
+	var crossed:=Cross.crossing(2,p) if Scenario.full_route and not timed else Cross.on_pass(pass_pos,false)
+	if gate_open and not cleared and crossed:
 		cleared=true;nav_timer=0.
 		prompt.text="02 / 双裂岩门 · 林线走完了。"
 		chapter_finished.emit()

@@ -71,7 +71,7 @@ func review()->void:
 		run.core.state.hydration=67.
 		for i in [1,2]:
 			var old:Node=run.scene
-			var at:=Vector2(273.12,-94.48) if i==1 else Vector2(490.2,-510.4)
+			var at:Vector2=old.Cross.STATION[i]+old.Cross.AXIS[i]*.3
 			old.player.position=old.at(at,.12)
 			old.player.velocity=Vector3.ZERO
 			var start:float=run.core.state.elapsed

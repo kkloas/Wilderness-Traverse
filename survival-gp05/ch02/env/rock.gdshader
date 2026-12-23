@@ -5,6 +5,7 @@ uniform sampler2D granite : source_color,repeat_enable,filter_linear_mipmap_anis
 uniform sampler2D relief : repeat_enable,filter_linear_mipmap;
 uniform sampler2D arm : repeat_enable,filter_linear_mipmap;
 #include "res://ch02/env/weather.gdshaderinc"
+uniform float season_tint=0.;
 varying vec3 p;
 varying vec3 wn;
 varying vec3 tint;
@@ -36,7 +37,14 @@ void fragment(){
     vec3 rock=mix(vec3(lightness)*vec3(.93,.98,1.06),base,.34)*.86+vec3(.065,.067,.073)*(.64+f.b*.64);
     float patch=smoothstep(.59,.662,.39*f.a+.34*f.b+.17*f.g+.10*f.r);
     rock=mix(rock,vec3(.33,.332,.171)*(.50+lightness),patch*.72);
-    float contact=mix(.39,1.09,smoothstep(-.58,.48,UV.x));
+    float contact=mix(.26,1.,smoothstep(-.54,.59,UV.x));
+    rock*=mix(vec3(.68,.74,.78),vec3(1.03,.98,.87),smoothstep(.24,.79,f.r));
+    rock*=.77+.26*smoothstep(-.47,.73,n.y+.25*(f.b-.5));
+    if(season_tint>0.){
+        float cap=smoothstep(.49,.93,n.y+.35*(f.g-.5));
+        rock=mix(rock,vec3(dot(rock,vec3(.29,.58,.13))),patch*.8);
+        rock=mix(rock,vec3(.55,.63,.69)*(.88+.24*f.a),.76*cap);
+    }
     float mist=ribbon_fog(p,CAMERA_POSITION_WORLD);
     ALBEDO=rock*contact*mix(tint,vec3(1.),.10)*(.31+.69*orm.r)*cloud_shade(p)*mix(1.06,.58,wet)*(1.-mist);
     NORMAL=normalize((VIEW_MATRIX*vec4(normalize(n+bump*(.77-.21*wet)),0.)).xyz);

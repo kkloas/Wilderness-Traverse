@@ -39,6 +39,15 @@ func jump(ch:int)->void:
 	while sim.chapter_id!=ch:await process_frame
 	await frames(6)
 
+func check_winter_woods()->void:
+	var sky:Variant=sim.scene.highland
+	check(sky.cover_mat.get_shader_parameter("season_tint")==1.,"winter grass after selection")
+	var shoots:=false
+	for mat:ShaderMaterial in sky.woodland_materials:
+		if mat.get_shader_parameter("shrub")==true:shoots=true
+		check(mat.get_shader_parameter("season_tint")==1.,"winter woodland "+mat.shader.resource_path)
+	check(shoots,"winter shrub tips registered")
+
 func test()->void:
 	sim=root.get_node("Scenario")
 	while sim.phase!="title":await process_frame
@@ -46,6 +55,7 @@ func test()->void:
 	for op in ["season/2","full","prep","preset/heavy","check","start"]:ui.select(op)
 	await frames(18)
 	check(sim.trail.guide_t==0. and sim.core.season==2,"winter")
+	check_winter_woods()
 	sim.core.state.elapsed=204.
 	await frames(42)
 	await snap("winter")
@@ -69,6 +79,7 @@ func test()->void:
 		quit(errors)
 		return
 	await jump(2)
+	check_winter_woods()
 	w=sim.scene
 	w.player.position=w.at(Cross.SPUR[0],.04)
 	await frames(18)

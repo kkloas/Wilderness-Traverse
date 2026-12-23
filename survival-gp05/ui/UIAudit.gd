@@ -42,10 +42,10 @@ func verify()->void:
 		await process_frame
 	ui=sim.ui
 	board=ui.screen
-	await click("full")
-	check(sim.phase=="brief","brief")
+	await click("five")
+	check(sim.phase=="brief" and sim.five and sim.full_route,"five chapter survival brief")
 	await click("prep")
-	check(sim.phase=="prep" and board.listing().size()==76,"catalog")
+	check(sim.phase=="prep" and board.listing().size()==77,"catalog")
 	await click("zoom")
 	check(board.zoom,"zoom")
 	await click("right")
@@ -54,9 +54,10 @@ func verify()->void:
 	await click("gait")
 	check(ui.hiker.target_speed==0.,"idle")
 	await click("preset/empty")
-	check(sim.core.budget==1000 and sim.core.inventory.is_empty(),"reset kit")
+	check(sim.core.budget==1100 and sim.core.inventory=={&"phone":1},"reset kit")
 	var ordered:Array=board.listing()
 	for id:String in sim.core.catalog:
+		if id=="phone":continue
 		var target_page:=floori(float(ordered.find(id))/15.)
 		while board.page!=target_page:
 			await click("page/next" if target_page>board.page else "page/prev")
@@ -122,7 +123,7 @@ func verify()->void:
 	check(sim.core.budget>=0 and sim.core.inventory.has("bike") and sim.core.inventory.has("watermelon"),"preset mengshe")
 	await click("preset/empty")
 	await click("character/heavy")
-	check(sim.core.inventory.is_empty(),"changing body keeps empty kit")
+	check(sim.core.inventory=={&"phone":1},"changing body keeps empty kit")
 	await click("preset/heavy")
 	check(sim.core.inventory.has("tent") and ui.hiker.gear.tent.visible,"tent")
 	await click("character/balanced")
@@ -141,15 +142,17 @@ func verify()->void:
 	press(KEY_TAB)
 	check(sim.overlay=="bag" and paused and board.picked=="water","open bag")
 	await click("use")
-	check(not paused and sim.core.inventory.water==2 and sim.hands.action=="water","pending water")
+	check(not paused and sim.core.inventory.water==6 and sim.hands.action=="water","pending water")
 	for i in 177:await process_frame
-	check(sim.core.inventory.water==1 and sim.core.state.hydration>99.,"drink")
+	check(sim.core.inventory.water==5 and sim.core.state.hydration>99.,"drink")
 	press(KEY_TAB)
 	await click("confirm")
 	await click("cancel")
-	check(sim.core.inventory.water==1,"cancel drop")
-	await click("confirm")
-	await click("drop")
+	check(sim.core.inventory.water==5,"cancel drop")
+	for remaining in range(4,-1,-1):
+		await click("confirm")
+		await click("drop")
+		check(sim.core.inventory.get("water",0)==remaining,"discard exactly one")
 	check(not sim.core.inventory.has("water"),"discard")
 	await click("pick/paper_map")
 	await click("map")
@@ -161,7 +164,10 @@ func verify()->void:
 	press(KEY_ESCAPE)
 	sim.finish("success")
 	await process_frame
-	check(ui.phase=="result" and ui.panel.get_child(1).text=="抵达终点","report")
-	print("GP05 UI 76 buy/refund pairs, gag presets, slots, kits, zoom, equip, HUD, bag, drink, drop, map, pause, results. failures=",failures)
+	var has_title:=false
+	for label in ui.panel.find_children("*","Label",true,false):
+		if label.text.begins_with("穿越成功"):has_title=true
+	check(ui.phase=="result" and has_title,"report")
+	print("GP05 UI 77 buy/refund pairs, gag presets, slots, kits, zoom, equip, HUD, bag, drink, drop, map, pause, results. failures=",failures)
 	await create_timer(.15,true,false,true).timeout
 	quit(1 if failures else 0)

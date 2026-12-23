@@ -4,7 +4,9 @@ extends RefCounted
 # forward itinerary, not the distance travelled by the character.
 const NAMES:={"start":"导向架后坡","saddle":"飞航梁","teeth":"双齿岩","scree":"九叠石海",
 	"upper":"上缺口","lower":"下缺口","shoulder":"东驰马梁","sill":"湖前石槛",
-	"view":"回望台","peak":"拔云台","station":"闻公旧站","spur":"碎石台","inlet":"取水点"}
+	"view":"回望台","peak":"拔云台","station":"闻公旧站","spur":"碎石台","inlet":"取水点",
+	"gate":"下山口","sky":"天方台","fork":"杉界","slabs":"板石坡","woods":"冷杉弯",
+	"join":"下板坪","birch":"丹桦坪","valley":"棠峪林口"}
 # Scenery on the high branch, never an additional routing vertex.
 const CAIRNS:=Vector2(1608,-1048)
 const LAKE_NAME:="大野海"
@@ -41,7 +43,8 @@ func _init(records:Array)->void:
 		graph[b][a]=chain[-1]
 		edges.append({"a":a,"b":b,"kind":row[2],"points":points,"chain":chain,"length":chain[-1]})
 	summit=_distances("peak")
-	escape=_distances("station")
+	# Rescue approaches from the forest road once the walker has left the cirque.
+	escape=_distances("valley" if nodes.has("valley") else "station")
 
 func _distances(target:String)->Dictionary:
 	var result:={}
@@ -88,14 +91,24 @@ func locate(p:Vector2)->Vector3:
 
 func remaining(to_exit:=false)->float:
 	var cost:=escape if to_exit else summit
-	if current<0:return cost.start
+	if current<0:return cost.peak if nodes.has("valley") else cost.start
 	var edge:=edges[current]
 	var onward:float=edge.length-along+cost[edge.b]
 	var back:float=along+cost[edge.a]
 	# Once on a ridge, quote the remaining path via that ridge, not a return
 	# to the fork just because its alternative is shorter.
-	if not to_exit and edge.kind in ["high","low","common"]:return onward
+	if not to_exit and not nodes.has("valley") and edge.a not in ["peak","gate"] and edge.kind in ["high","low","common"]:return onward
 	return minf(onward,back)
+
+func valley_remaining()->float:
+	if nodes.has("valley"):
+		if current<0:return escape.peak
+		var leg:=edges[current]
+		return leg.length-along+escape[leg.b]
+	# The courtyard is drawn on both sheets but traversed only once.
+	if current>=0 and edges[current].a=="peak":return Scenario.DESCENT-along
+	if current>=0 and edges[current].a=="gate":return Scenario.DESCENT-graph.peak.gate-along
+	return Scenario.DESCENT+remaining()
 
 func readout()->Dictionary:
 	var edge:=edges[current]
@@ -110,7 +123,7 @@ func readout()->Dictionary:
 		dest=edge.a
 		distance=along
 	return {"junction":junction,"kind":TYPES[edge.kind],"next":NAMES[dest],"to_next":distance,
-		"peak":remaining(),"station":remaining(true),"gap":offset}
+		"peak":remaining(),"station":remaining(true),"gap":offset,"valley":valley_remaining()}
 
 func path_between(keys:Array)->PackedVector2Array:
 	var result:=PackedVector2Array()

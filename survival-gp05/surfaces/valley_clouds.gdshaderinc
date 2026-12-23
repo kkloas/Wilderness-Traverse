@@ -21,14 +21,19 @@ void valley_clouds(vec3 eye,vec3 dir,float metric,float noise_offset,vec3 drift,
             vec3 uv=(p-drift)*vec3(.0033,.0058,.0033);
             float puff=textureLod(cloud,uv,0.).r;
             float body=puff*.73+.27*textureLod(cloud,uv*3.27,0.).r;
-            float lift=(p.y-height)*.0108;
+            // Shear lifts the leading wisps over the saddle. The air near
+            // the ground travels more slowly than the diffuse upper layer.
+            float roll=(puff-.5)*.32+(body-.5)*.19;
+            float lift=(p.y-height)*.0108-roll*(.46+.54*cover);
             float rho=smoothstep(.475,.703,body-abs(lift)*.61+.046*cover);
             // A second wisp catches the high shoulder above the inversion.
             float rim=1.-smoothstep(.37,1.17,length((p.xz-vec2(1013.,-912.))/vec2(89.,54.)));
             float crest=rim*cover*smoothstep(77.,121.,d)*(1.-smoothstep(.13,.29,abs(lift-.25)));
             if(rho+crest<.005){continue;}
             float detail=textureLod(cloud,uv*8.1,0.).r;
-            rho*=smoothstep(.21,.67,body+.39*(detail-.5));
+            rho*=smoothstep(.21,.67,body+.51*(detail-.5));
+            float stream=smoothstep(.52,.73,body+.25*(detail-.5))*(1.-smoothstep(.04,.18,abs(lift-.23)));
+            rho+=.34*stream*cover;
             rho*=(1.-smoothstep(.26,.54,abs(lift)))*smoothstep(23.,83.,d)*(1.-smoothstep(380.,518.,d))*deck.y;
             // On the open stone ramp, keep the cloud at the outer rim.
             // Its wisps enter from the side, leaving breaks over the foreground.

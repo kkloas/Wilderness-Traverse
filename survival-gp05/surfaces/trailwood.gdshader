@@ -6,6 +6,8 @@ uniform float seed=0.;
 uniform vec3 half_size=vec3(0.);
 uniform vec4 paint : source_color = vec4(0.);
 uniform bool waymark=false;
+uniform bool panel=false;
+uniform bool sapwood=false;
 uniform bool carved=false;
 uniform sampler2D inscription : hint_default_black, repeat_disable, filter_linear_mipmap_anisotropic;
 varying vec3 local;
@@ -77,6 +79,20 @@ void fragment(){
         base=mix(base,vec3(.325,.285,.217)*(.58+.73*grain2.b),.62*bleach);
         base*=1.-max(max(.68*checks,knot),.87*split);
         if(upright){
+            if(panel){
+                // Rain bleaches the raised grain; long dark streaks gather below.
+                float run=texture(grain,vec2(xy.x*9.6+seed,xy.y*.56)).b;
+                float seam=abs(fract((xy.x+.026)*5.4+.005*dust.r)-.5);
+                base=mix(base*.48,vec3(.237,.166,.11),.32*run);
+                base*=.72+.48*run;
+                base*=.98-.52*(1.-smoothstep(.002,.018,seam));
+                base*=mix(.67,1.,smoothstep(-.35,.27,xy.y+.19*(coarse.r-.5)));
+                base+=vec3(.113,.092,.059)*smoothstep(.687,.84,run+.19*(dust.g-.5));
+            }
+            if(sapwood){
+                float sun=smoothstep(-.29,.058,local.y+.11*(coarse.b-.5));
+                base=mix(base,vec3(.63,.499,.343)*(.64+.66*bands),sun*(.68+.19*bleach-.48*checks));
+            }
             base*=.38+.62*smoothstep(-.54,.17,local.y);
             if(abs(face.y)>.6){
                 float arc=length(local.xz+vec2(.11,-.03))+.006*dust.g;
@@ -84,11 +100,11 @@ void fragment(){
             }
         }else if(waymark){
             float wear=smoothstep(.062,.086,abs(local.y)+.016*(dust.g-.5));
-            float stripe=1.-smoothstep(.011,.016,abs(local.x+.333+.005*(coarse.b-.5)));
-            base=mix(base,vec3(.52,.18,.036),stripe*smoothstep(.28,.56,bands)*.81);
-            base=mix(base*.79,vec3(.385,.319,.201),wear*grain1.r);
-            float fastener=length(vec2(min(abs(xy.x+.293),abs(xy.x-.312)),xy.y));
-            base*=.44+.56*smoothstep(.009,.025,fastener+.008*(dust.g-.5));
+            base=mix(base*vec3(.48,.44,.41),vec3(.31,.238,.16),wear*grain1.r);
+            float tip=abs(local.x)+.99*abs(local.y)+.024*(dust.b-.5);
+            float stripe=smoothstep(.602,.612,tip)*(1.-smoothstep(.639,.644,tip));
+            base=mix(base,vec3(.88,.439,.119),stripe*(.53+.44*smoothstep(.27,.51,bands)));
+            if(abs(local.x)>.51)base=mix(base,vec3(.68,.414,.16),.63*smoothstep(.618,.665,tip));
         }
         ridge=(grain2.r-.5)*.61+(bands-.5)*.68-.31*checks;
         if(carved){

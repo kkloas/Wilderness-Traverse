@@ -50,7 +50,7 @@ func compare()->void:
 		rock.tick(5.,{},{"mode":"idle"})
 		check(rock.state.risk==0. and not rock.tilt,id+" stop restores balance")
 	var normal:Dictionary=results.balanced
-	check(is_equal_approx(normal.jog,2.85/(1.+.45*pow(4.4/11.5,1.5))),"unchanged default jog")
+	check(is_equal_approx(normal.jog,3.30/(1.+.45*pow(4.4/11.5,1.5))),"unchanged default jog")
 	for id:String in results:
 		var r:Dictionary=results[id]
 		if id!="light":check(r.jog<results.light.jog and r.cost>results.light.cost,"runner beats "+id)

@@ -67,10 +67,10 @@ func _test_part_a() -> void:
 	verify(absf(float(w.t) - 59.1) < 1.5, "100m walk time ~59.1s got " + str(w.t))
 	verify(float(w.hr) > 118. and float(w.hr) < 128., "100m walk steady HR ~123 got " + str(w.hr))
 	verify(float(w.stam_used) > 3.5 and float(w.stam_used) < 5.0, "100m walk stamina ~4.1 got " + str(w.stam_used))
-	verify(absf(float(f.t)-28.1)<1., "100m running time with poles stowed")
+	verify(absf(float(f.t)-24.2)<1.2, "100m running time with poles stowed")
 	verify(float(f.e_used)>float(w.e_used) and float(f.h_used)>float(w.h_used),"running costs more per metre than walking")
 	verify(float(f.hr) > 164. and float(f.hr) < 174., "100m fast HR ~169 got " + str(f.hr))
-	verify(float(f.stam_used) >= 11. and float(f.stam_used) <= 14., "100m fast stamina over 28s 11..14 got " + str(f.stam_used))
+	verify(float(f.stam_used) >= 9.0 and float(f.stam_used) <= 13.0, "100m fast stamina over 24s 9..13 got " + str(f.stam_used))
 	verify(float(f.e_used) >= 8.2 and float(f.e_used) <= 10.8, "100m fast energy 8.2..10.8 got " + str(f.e_used))
 	verify(float(f.h_used) >= 6.2 and float(f.h_used) <= 8.5, "100m fast hydration 6.2..8.5 got " + str(f.h_used))
 

@@ -44,7 +44,7 @@ func mound(flowers:bool)->ArrayMesh:
 		var top:=root+axis*rng.randf_range(.024,.105)+Vector3.UP*rng.randf_range(.036,.10)
 		tip(root-side);tip(top+Vector3.UP*.024);tip(root+side)
 		tip(root);tip(top+axis*.03);tip(top-side*1.13)
-		if flowers and i%2==0:
+		if (flowers and i%2==0) or (not flowers and i%7==0):
 			var petal:=axis*.036
 			for j in 5:
 				var wing:=petal.cross(Vector3.UP)*.58
@@ -60,16 +60,18 @@ func leaflets()->ArrayMesh:
 	local.seed=987772
 	var shoots:=SurfaceTool.new()
 	shoots.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in 143:
+	var cursor:=0
+	for i in 98:
 		var span:=local.randf_range(.063,.114)
 		var axis:=Vector3.BACK.rotated(Vector3.UP,i*2.4)
-		var d:=sqrt(local.randf())*.99
+		var d:=sqrt(local.randf())*1.02
 		var normal:=(axis*d+Vector3.UP*(1.17-.77*d)).normalized()
 		var side:=axis.cross(Vector3.UP).rotated(normal,local.randf_range(-1.4,1.4))*span
 		var root:=axis*d+Vector3.UP*(.47-.37*d*d)
-		var end:=root+normal*local.randf_range(.159,.254)+Vector3.LEFT*.059
-		var tint:=Color(.051,.106,.024).lerp(Color(.146,.247,.066),local.randf())
+		var end:=root+normal*local.randf_range(.181,.33)+Vector3.LEFT*.059
+		var tint:=Color(.024,.064,.031).lerp(Color(.178,.257,.064),local.randf())
 		var curl:=side.cross(normal)*local.randf_range(-.36,.52)
+		var start:=cursor
 		for n in 6:
 			var u:=float(n%2)
 			var v:=float(n>>1)*.5
@@ -78,7 +80,25 @@ func leaflets()->ArrayMesh:
 			shoots.set_uv2(Vector2(0.,.41+.59*v))
 			shoots.set_normal((normal+side*(u-.5)*5.+curl*v*8.).normalized())
 			shoots.add_vertex(root.lerp(end,v)+side*(2.*u-1.)+curl*4.*v*(1.-v))
-		for index:int in [0,1,2,2,1,3,2,3,4,4,3,5]:shoots.add_index(i*6+index)
+		for index:int in [0,1,2,2,1,3,2,3,4,4,3,5]:shoots.add_index(start+index)
+		cursor+=6
+		# A small whorl of individually oriented leaves on alternate shoots.
+		if i%2==1:continue
+		for j in 3:
+			var out:=axis.rotated(Vector3.UP,2.4*j+float(i))
+			var a:=root.lerp(end,.65)+curl*.91
+			var b:=a+normal*(.056+.022*j)+out*.106
+			var rib:=a.lerp(b,.57)+Vector3.UP*.016
+			var edge:=out.cross(Vector3.UP)*.036
+			for point:Vector3 in [a,rib-edge,b,rib+edge]:
+				var high:=point==b
+				shoots.set_color(tint.darkened(.62 if point==a else (.21 if point==rib-edge else 0.)))
+				shoots.set_uv(Vector2(.75,.72))
+				shoots.set_uv2(Vector2(1.,1.12 if high else .82))
+				shoots.set_normal((normal+out*.35+6.*(point-rib)).normalized())
+				shoots.add_vertex(point)
+			for index:int in [0,1,2,0,2,3]:shoots.add_index(cursor+index)
+			cursor+=4
 	return shoots.commit()
 
 func blade(p:Vector3,t:float,tint:Color)->void:
@@ -127,6 +147,7 @@ func verge(stage,area,cover,upper:bool)->int:
 		if rise.y/rise.length()<.62:continue
 		var size:=Vector3(1.,1.15*smoothstep(.11,.92,dist),.85)*rng.randf_range(.81,1.46)
 		size.y*=clampf(.89+patch,.32,1.42)
+		if not upper:size.y*=maxf(.02,smoothstep(.32,.91,dist))
 		var basis:=Basis(Quaternion(Vector3.UP,rise.normalized()))*Basis(Vector3.UP,rng.randf()*TAU)
 		var tint:=Color(.63,1.03,.91).lerp(Color(.97,1.09,.79),clampf(.44+patch,0.,1.))
 		cover.add(4,pos,basis.scaled_local(size),tint.darkened(rng.randf()*.31))
@@ -143,6 +164,8 @@ func scatter(stage,area,cover,meshes:Array,upper:bool)->int:
 	mat.set_shader_parameter("sprays",preload("res://ch01/landmarks/sprays.png"))
 	mat.set_shader_parameter("season_tint",float(Scenario.trail.season-1))
 	mat.set_shader_parameter("shrub",true)
+	mat.set_shader_parameter("valley_foliage",not upper)
+	area.woodland_materials.append(mat)
 	tips.surface_set_material(0,mat)
 	meshes.append(tips)
 	var count:=0
@@ -191,8 +214,12 @@ func scatter(stage,area,cover,meshes:Array,upper:bool)->int:
 			size.x*=1.23
 			size.y*=1.36
 		if grass:
-			size.y*=smoothstep(.12,.79,dist)
+			size.y*=maxf(.02,smoothstep(.36,.95,dist))
 			tint*=Color(.65,1.28,.73)
+		if not grass:
+			var sunward:=sin(p.x*.61+p.y*.83)+.57*cos(p.x*1.56-p.y*.64)
+			size.y*=.93+.24*sunward
+			tint*=Color(.63,.78,.81).lerp(Color(1.18,.96,.67),.5+.31*sunward)
 		var root:=pos-Vector3.UP*(.029 if grass else .072)
 		cover.add(0 if grass else 3,root,basis.scaled_local(size),tint)
 		if not grass:cover.add(5,root,basis.scaled_local(size),tint)

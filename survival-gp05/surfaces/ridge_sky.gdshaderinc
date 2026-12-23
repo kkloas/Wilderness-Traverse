@@ -1,6 +1,13 @@
 // One sun, coverage field and wind displacement for all three chapters.
 #include "res://surfaces/cloud_cover.gdshaderinc"
 uniform vec3 cloud_eye;
+
+// Project a fixed ridge height into EYEDIR.y. Even the highest distant
+// silhouette sinks below the horizon when the player reaches the summit.
+float ridge_elevation(float crest_y,float range_m){
+    float rise=crest_y-cloud_eye.y;
+    return rise*inversesqrt(range_m*range_m+rise*rise);
+}
 vec3 cloud_towers(vec3 result,vec3 r,float twilight){
     float overcast=weather_state.x;
     // Sunlit towers on the horizon. Each sample follows the same wind

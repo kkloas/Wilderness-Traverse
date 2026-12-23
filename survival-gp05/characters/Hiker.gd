@@ -477,6 +477,29 @@ func set_motion(speed_mps:float,grounded:bool)->void:
 	target_speed=maxf(speed_mps,0.)
 	on_ground=grounded
 
+# Reuse the walking skeleton. The bike faces -Z, the character rig faces +Z.
+func ride_pose(bike:Node3D)->void:
+	var frame:=body.global_transform.affine_inverse()*bike.global_transform
+	var forward:=frame.basis.orthonormalized()*Basis(Vector3.UP,PI)
+	var pelvis:=skeleton.get_bone_global_rest(joint_ids.Hips)
+	var seat:=Vector3(0.,.995+.28*(body.scale.y-1.),.235)
+	var hips:=skeleton.get_bone_global_rest(joint_ids.RightUpLeg).origin.lerp(
+		skeleton.get_bone_global_rest(joint_ids.LeftUpLeg).origin,.5)*.01
+	var shift:=frame*seat-hips
+	pelvis.origin+=shift*100.
+	skeleton.set_bone_global_pose(joint_ids.Hips,pelvis)
+	gear.waist.position=shift
+	for i in 2:
+		var side:=1. if i else -1.
+		var platform:Node3D=bike.crank.pedals[1-i]
+		var contact:=body.to_local(platform.to_global(Vector3.UP*.01))
+		# Roll around the ball of the foot as the heel rises on recovery.
+		var lift:float=.04-.08*side*bike.crank.basis.y.z
+		var shoe:=forward*Basis(Vector3.RIGHT,lift)*Basis(Vector3.UP,-side*.22)
+		var ankle:=contact-shoe*Vector3(side*.022,-.147,.09)
+		_pose_leg(i,shift,ankle,forward*Vector3(side*.13,0.,1.),shoe)
+	align_kit()
+
 # Solve both legs against the walking surface. The planted part of each step
 # moves backwards by the distance travelled, then the heel lifts on recovery.
 func trail_pose(cycle:float,amount:float,run:float,direction:Vector3,period:float,world:Node,dt:float,seated:=0.,crouched:=0.,sliding:=false)->void:
@@ -491,15 +514,7 @@ func trail_pose(cycle:float,amount:float,run:float,direction:Vector3,period:floa
 	for i in 2:
 		var side:=1. if i==1 else -1.
 		var key:="Left" if i==1 else "Right"
-		var thigh:int=joint_ids[key+"UpLeg"]
-		var shin:int=joint_ids[key+"Leg"]
-		var boot:int=joint_ids[key+"Foot"]
-		var a:=skeleton.get_bone_global_rest(thigh)
-		var b:=skeleton.get_bone_global_rest(shin)
-		var c:=skeleton.get_bone_global_rest(boot)
-		var upper:Vector3=(b.origin-a.origin)*.01
-		var lower:Vector3=(c.origin-b.origin)*.01
-		var hip:=a.origin*.01+shift
+		var c:=skeleton.get_bone_global_rest(joint_ids[key+"Foot"])
 		var t:=fposmod(cycle/TAU+(.5 if i==0 else 0.),1.)
 		var plant:=lerpf(.51,.318,run)
 		var swing:=maxf(0.,(t-plant)/(1.-plant))
@@ -514,27 +529,40 @@ func trail_pose(cycle:float,amount:float,run:float,direction:Vector3,period:floa
 		goal.y+=clampf(float(gait_height[i]),-.12,.08)*amount+rise*(.104+.13*run)*amount
 		var folded:=Vector3(side*.15,.165,.774) if sliding else Vector3(side*.032,.16+.055*i,.414+.076*i)
 		goal=goal.lerp(folded,seated)
-		var axis:=(goal-hip).normalized()
-		var length:=clampf(hip.distance_to(goal),.24,upper.length()+lower.length()-.002)
-		var along:=(length*length+upper.length_squared()-lower.length_squared())/(2.*length)
-		var offset:=sqrt(maxf(0.,upper.length_squared()-along*along))
-		var bend_dir:=Vector3(side*(.09+seated*(.08 if sliding else 1.81)),seated*.72,1.).slide(axis).normalized()
-		var knee:=hip+axis*along+bend_dir*offset
-		var ankle:=hip+axis*length
-		if first_person:
-			thighs[i].position=knee
-			thighs[i].basis=Basis(Quaternion(Vector3.UP,(hip-knee).normalized()))
-		a.origin=hip*100.
-		b.origin=knee*100.
-		c.origin=ankle*100.
-		a.basis=Basis(Quaternion(upper.normalized(),(knee-hip).normalized()))*a.basis
-		b.basis=Basis(Quaternion(lower.normalized(),(ankle-knee).normalized()))*b.basis
+		var hint:=Vector3(side*(.09+seated*(.08 if sliding else 1.81)),seated*.72,1.)
 		var roll:=-.84*seated+((.48+.33*run)*sin(swing*TAU)*rise-.09*cos(t*TAU))*amount
-		c.basis=Basis(Vector3.RIGHT,roll)*Basis(Vector3.UP,-side*.14*amount)*c.basis
-		skeleton.set_bone_global_pose(thigh,a)
-		skeleton.set_bone_global_pose(shin,b)
-		skeleton.set_bone_global_pose(boot,c)
+		_pose_leg(i,shift,goal,hint,Basis(Vector3.RIGHT,roll)*Basis(Vector3.UP,-side*.14*amount))
 	align_kit()
+
+func _pose_leg(i:int,shift:Vector3,goal:Vector3,hint:Vector3,shoe:Basis)->void:
+	var key:="Left" if i==1 else "Right"
+	var thigh:int=joint_ids[key+"UpLeg"]
+	var shin:int=joint_ids[key+"Leg"]
+	var boot:int=joint_ids[key+"Foot"]
+	var a:=skeleton.get_bone_global_rest(thigh)
+	var b:=skeleton.get_bone_global_rest(shin)
+	var c:=skeleton.get_bone_global_rest(boot)
+	var upper:Vector3=(b.origin-a.origin)*.01
+	var lower:Vector3=(c.origin-b.origin)*.01
+	var hip:=a.origin*.01+shift
+	var axis:=(goal-hip).normalized()
+	var length:=clampf(hip.distance_to(goal),.24,upper.length()+lower.length()-.002)
+	var along:=(length*length+upper.length_squared()-lower.length_squared())/(2.*length)
+	var offset:=sqrt(maxf(0.,upper.length_squared()-along*along))
+	var knee:=hip+axis*along+hint.slide(axis).normalized()*offset
+	var ankle:=hip+axis*length
+	if first_person:
+		thighs[i].position=knee
+		thighs[i].basis=Basis(Quaternion(Vector3.UP,(hip-knee).normalized()))
+	a.origin=hip*100.
+	b.origin=knee*100.
+	c.origin=ankle*100.
+	a.basis=Basis(Quaternion(upper.normalized(),(knee-hip).normalized()))*a.basis
+	b.basis=Basis(Quaternion(lower.normalized(),(ankle-knee).normalized()))*b.basis
+	c.basis=shoe*c.basis
+	skeleton.set_bone_global_pose(thigh,a)
+	skeleton.set_bone_global_pose(shin,b)
+	skeleton.set_bone_global_pose(boot,c)
 
 func _process(dt:float)->void:
 	if first_person or not visible:return

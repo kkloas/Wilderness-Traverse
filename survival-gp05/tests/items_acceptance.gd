@@ -2,6 +2,7 @@ extends SceneTree
 
 const Core = preload("res://survival/Core.gd")
 const Outfit = preload("res://characters/Outfit.gd")
+const Pace = preload("res://survival/Pace.gd")
 var failures := 0
 
 func verify(ok: bool, label: String) -> void:
@@ -13,7 +14,7 @@ func _initialize() -> void:
 	# 1. Catalog & Gaiters slot & price balance invariants
 	var c := Core.new()
 	c.begin(12, "balanced", "clear")
-	verify(c.catalog.size() == 76, "catalog has 76 items, got " + str(c.catalog.size()))
+	verify(c.catalog.size() == 78 and c.catalog.has("wild_track") and c.inventory.get("phone")==1, "catalog has 77 items and a fixed phone, got " + str(c.catalog.size()))
 	verify(Outfit.cut({"outer": "fake_shell"}) == Outfit.Cut.SHELL, "fake_shell uses shell cut")
 	verify(int(c.catalog.water.price) < int(c.catalog.cola.price) and int(c.catalog.cola.price) < int(c.catalog.maidong.price) and int(c.catalog.maidong.price) < int(c.catalog.pocari.price) and int(c.catalog.pocari.price) < int(c.catalog.redbull.price), "drink prices scale logically")
 	verify(int(c.catalog.fleece.price) < int(c.catalog.shell.price) and int(c.catalog.shell.price) < int(c.catalog.down.price), "apparel prices scale fleece < shell < down")
@@ -399,5 +400,96 @@ func _initialize() -> void:
 		ch2.tick(.5, {"terrain":"trail"}, {"mode":"idle","resting":true,"displaced":false})
 	verify(float(ch1.state.stamina) > float(ch2.state.stamina) and float(ch1.state.stress) < float(ch2.state.stress), "camp_chair accelerates rest recovery and cuts stress")
 
-	print("ITEMS ACCEPTANCE 52 items + 76 catalog PASS failures=", failures)
+	# 22. Linear sprint acceleration, higher top speed, spring water & mushroom trip relief
+	var pace := Pace.new()
+	pace.shift(true)
+	pace.advance(pace.TAP + pace.BUILD * 0.5, true, true)
+	verify(absf(pace.blend - 0.5) < 0.02, "sprint blend scales linearly at midpoint")
+	pace.advance(pace.BUILD * 0.5, true, true)
+	verify(is_equal_approx(pace.blend, 1.0), "sprint blend reaches 1.0 cleanly")
+	var runner := Core.new(); runner.begin(12, "balanced", "clear")
+	verify(runner.speed("fast") > 5.0 and runner.speed("jog") < 3.4, "higher top sprint speed with unchanged jog")
+	var swf := Core.new(); swf.begin(12, "balanced", "clear"); swf.buy("water_filter")
+	swf.state.hydration = 40.; swf.state.stress = 20.
+	verify(swf.use("water_filter", {"spring_source":true}) and is_equal_approx(float(swf.state.hydration), 74.) and is_equal_approx(float(swf.state.stress), 14.), "spring water filter +34H -6 stress")
+	var hx := Core.new(); hx.begin(12, "balanced", "clear"); hx.buy("huoxiang")
+	hx.state.buffs["shroom_trip"] = 30.; hx.state.buffs["stomach_upset"] = 60.
+	verify(hx.use("huoxiang") and float(hx.state.buffs.shroom_trip) == 0. and float(hx.state.buffs.stomach_upset) == 0., "huoxiang clears mushroom trip & stomach upset")
+
+	# IntroCall asset & male/female routing checks
+	var intro_script := preload("res://survival/IntroCall.gd")
+	var intro_wavs := [
+		"balanced_1.wav", "balanced_2.wav", "heavy_1.wav", "heavy_2.wav",
+		"light_1.wav", "light_2.wav", "nimble_1.wav", "nimble_2.wav",
+		"m_roast_bike.wav", "m_roast_budget.wav", "m_roast_light_coat.wav", "m_roast_winter.wav", "m_roast_ok.wav",
+		"f_roast_bike.wav", "f_roast_budget.wav", "f_roast_light_coat.wav", "f_roast_winter.wav", "f_roast_ok.wav",
+		"reply_m.wav", "reply_f.wav",
+		"phone_ring.wav", "phone_answer.wav", "phone_drop.wav",
+	]
+	for wname:String in intro_wavs:
+		verify(FileAccess.file_exists("res://sound/intro/" + wname), "intro audio exists: " + wname)
+
+	var stub_core_m := Core.new(); stub_core_m.begin(12, "balanced", "clear")
+	stub_core_m.buy("shell"); stub_core_m.buy("water")
+	var stub := IntroSimStub.new(stub_core_m)
+	var ic := intro_script.new(stub)
+	ic.start(true)
+	verify(ic.state == ic.State.RINGING and ic.beats.size() == 4, "intro_call starts ringing with 4 beats")
+	verify(ic.beats[0].wav == "balanced_1.wav" and ic.beats[1].wav == "m_roast_ok.wav" and ic.beats[2].wav == "reply_m.wav" and ic.beats[3].wav == "balanced_2.wav", "balanced male call routing ok")
+	ic.answer()
+	verify(ic.state == ic.State.ACTIVE and ic.beat == 0, "answer enters ACTIVE at beat 0")
+	stub.progress = 45.0
+	ic.tick(0.05)
+	verify(ic.state == ic.State.DROPPED, "crossing boundary drops signal")
+
+	# Heavy + bike roast
+	var stub_core_b := Core.new(); stub_core_b.begin(12, "heavy", "clear")
+	stub_core_b.buy("bike"); stub_core_b.buy("shell")
+	stub.character = "heavy"; stub.core = stub_core_b; stub.progress = 0.0
+	ic.start(true)
+	verify(ic.beats[0].wav == "heavy_1.wav" and ic.beats[1].wav == "m_roast_bike.wav" and ic.beats[2].wav == "reply_m.wav", "heavy bike call routing ok")
+
+	# Light + missing wind/warm coat
+	var stub_core_l := Core.new(); stub_core_l.begin(12, "light", "clear")
+	stub_core_l.buy("water"); stub_core_l.buy("biscuit")
+	stub.character = "light"; stub.core = stub_core_l
+	ic.start(true)
+	verify(ic.beats[0].wav == "light_1.wav" and ic.beats[1].wav == "m_roast_light_coat.wav" and ic.beats[2].wav == "reply_m.wav", "light missing-coat routing ok")
+
+	# Nimble female + fake_shell budget roast -> f_roast_budget + reply_f
+	var stub_core_f := Core.new(); stub_core_f.begin(12, "nimble", "clear")
+	stub_core_f.buy("fake_shell"); stub_core_f.buy("water")
+	stub.character = "nimble"; stub.core = stub_core_f
+	ic.start(true)
+	verify(ic.beats[0].wav == "nimble_1.wav" and ic.beats[1].wav == "f_roast_budget.wav" and ic.beats[2].wav == "reply_f.wav" and ic.beats[3].wav == "nimble_2.wav", "nimble female fake_shell routing ok")
+
+	# Nimble female + shell + winter -> f_roast_winter + reply_f
+	var stub_core_fw := Core.new(); stub_core_fw.begin(12, "nimble", "snow")
+	stub_core_fw.buy("shell"); stub_core_fw.buy("down")
+	stub.core = stub_core_fw; stub.trail = {"season": 2}
+	ic.start(true)
+	verify(ic.beats[1].wav == "f_roast_winter.wav" and ic.beats[2].wav == "reply_f.wav", "nimble female winter routing ok")
+	ic.hangup()
+	verify(ic.state == ic.State.DONE, "hangup transitions to DONE")
+
+	print("ITEMS ACCEPTANCE catalog=", c.catalog.size(), " failures=", failures)
 	quit(1 if failures else 0)
+
+class IntroSimStub extends RefCounted:
+	var character := "balanced"
+	var chapter_id := 1
+	var arrived := false
+	var progress := 0.0
+	var qaa := false
+	var overlay := ""
+	var shot_dir := ""
+	var r1_shots_dir := ""
+	var item_shots_dir := ""
+	var core:Variant
+	var trail := {"season": 0}
+	var radio := {"raised": false}
+	var bike:Variant = null
+	var hints:Array[String] = []
+	func _init(c:Variant) -> void: core = c
+	func busy() -> bool: return false
+	func hint(msg:String) -> void: hints.append(msg)

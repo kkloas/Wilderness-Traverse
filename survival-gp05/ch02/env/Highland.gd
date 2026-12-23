@@ -1,4 +1,5 @@
 extends Node3D
+const Daylight=preload("res://surfaces/Daylight.gd")
 # First-chapter forest material pass. Uses v0.5.1's 512² RGBA noise field and
 # 96³ density volume, but not the earlier ridge mesh or narrow character rail.
 const ORIGIN := Vector2(190,-560)
@@ -23,10 +24,13 @@ var wet := .13
 var drift := 0.
 var lines: Array[Vector2]=[]
 var mask := PackedByteArray()
+var masonry:=preload("res://surfaces/DryStone.gd").material()
 var rock:=ShaderMaterial.new()
 var front:=ShaderMaterial.new()
 var veil:=MeshInstance3D.new()
 var cover_mat := ShaderMaterial.new()
+var ridge_materials:Array[ShaderMaterial]=[]
+var woodland_materials:Array[ShaderMaterial]=[cover_mat,rock]
 
 func stamp(a:Vector2,b:Vector2)->void:
 	var delta:=b-a
@@ -110,6 +114,7 @@ func build(stage)->void:
 	sun.shadow_bias=.045
 	sun.shadow_normal_bias=1.45
 	sun.directional_shadow_blend_splits=true
+	Daylight.configure(world,sun)
 	add_child(sun)
 	rain_mat.shader=preload("res://ch03/env/rain.gdshader")
 	var drop:=QuadMesh.new()
@@ -127,6 +132,7 @@ func build(stage)->void:
 	spray.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	spray.custom_aabb=AABB(Vector3(-12,-8,-12),Vector3(24,16,24))
 	add_child(spray)
+	masonry.set_shader_parameter("snow_depth",.34 if Scenario.trail.season==2 else 0.)
 	rock.shader=preload("res://ch02/env/rock.gdshader")
 	rock.set_shader_parameter("field",field_tex)
 	rock.set_shader_parameter("granite",preload("res://surfaces/lichen_rock_Diffuse.jpg"))
@@ -144,11 +150,11 @@ func build(stage)->void:
 	add_child(veil)
 	cover_mat.shader=preload("res://ch02/env/floorcover.gdshader")
 	cover_mat.set_shader_parameter("field",field_tex)
+	cover_mat.set_shader_parameter("lower_bend",stage.Cross.STATION[1])
 	cover_mat.set_shader_parameter("sprays",preload("res://ch02/landmarks/sprays.png"))
 	cover_mat.set_shader_parameter("grain",preload("res://ch02/landmarks/grain.png"))
 	preload("res://ch02/env/Understory.gd").new().scatter(stage,self)
 	mask.clear()
-	flow(0.,-1.)
 
 func pick(index:int)->void:
 	manual=true
@@ -159,49 +165,52 @@ func pick(index:int)->void:
 func flow(dt:float,timer:float)->void:
 	phase+=dt
 	var pocket:=0. if manual or timer<0. or timer>26. else smoothstep(0.,6.,timer)*(1.-smoothstep(18.,26.,timer))*(1.-clear_view)
-	var mist:=1. if mode==2 else .58*pocket
-	var rain:=1. if mode==3 else 0.
-	var white:=float(Scenario.reading.get("mountain_mist",0.))
-	if white>0.:
-		rain=Scenario.reading.rain
-		mist=maxf(mist,white)
+	var sky:=Scenario.atmosphere
+	var white:=float(sky.get("mountain_mist",0.))
+	var fog:=float(sky.get("fog",float(mode==2)))
+	var mist:=maxf(lerpf(.58*pocket,1.,fog),white)
+	var rain:=float(sky.get("rain",float(mode==3)))
+	var cover:=float(sky.get("low_clouds",[.12,.84,.77,1.][mode]))
 	var high:=smoothstep(115.,211.,player.position.y)
-	var pass_blend:=1.-smoothstep(7.,108.,Vector2(player.position.x,player.position.z).distance_to(Vector2(490.,-510.)))
-	sun.rotation_degrees=Vector3(-34,-63,0).lerp(Vector3(-25,39,0),pass_blend)
+	var pass_blend:=1.-smoothstep(38.,108.,Vector2(player.position.x,player.position.z).distance_to(Vector2(490.,-510.)))
+	var darkness:=float(sky.get("darkness",0.))
+	var dusk:=Daylight.evening(rain,Scenario.core.state.get("world_minutes",660.) if Scenario.enabled() else 660.)*pass_blend
+	var haze:=clampf((65.-float(sky.get("regional_visibility",120.)))/60.,0.,.89) if not sky.is_empty() else mist
+	sun.rotation_degrees=Vector3(-34,-63,0).lerp(Vector3(lerpf(-25.,-6.,dusk),39,0),pass_blend)
+	sky_mat.set_shader_parameter("dusk",dusk)
 	sky_mat.set_shader_parameter("cloud_eye",player.position+Vector3.UP*1.65)
-	var density:=clampf([.12,.84,.77,1.][mode]+high*.10+mist*.19,0.,1.)
-	if white>0. or Scenario.reading.has("alpine_warning"):
-		density=maxf(density,Scenario.reading.sky_density)
+	var density:=clampf(cover+high*.10+mist*.19,0.,1.)
 	if pass_blend>0.:
-		var incoming:=float([.19,.81,.79,1.][mode])
-		if Scenario.enabled():incoming=clampf(float(Scenario.weather_read().get("sky_density",.21)),.18,1.)
+		var incoming:=float(sky.get("sky_density",[.19,.81,.79,1.][mode]))
 		density=lerpf(density,incoming,pass_blend)
 	# After-rain wetness is carried across F2/F3, no automatic thunderstorm.
-	wet=move_toward(wet,.13+.87*rain,dt*.033)
+	wet=Daylight.surface_wetness(wet,rain,density,dt)
 	var gust:=(.44+.31*density+.31*rain+.13*mist)*(1.+.24*sin(phase*1.5)+.11*sin(phase*3.8))
-	drift+=dt*gust*3.1
-	var state:=Vector4(density,wet,gust*(.22+1.18*exposure+.27*pocket),drift)
-	for material in [terrain,sky_mat,cover_mat,rock]:
+	var ridge_gust:=Daylight.ridge_gust(phase,clampf(float(sky.get("local_wind",3.))/10.,0.,1.4),rain,haze)
+	drift+=dt*lerpf(gust,ridge_gust,pass_blend)*3.1
+	var state:=Vector4(density,wet,lerpf(gust*(.22+1.18*exposure+.27*pocket),ridge_gust,pass_blend),drift)
+	for material in [terrain,sky_mat,cover_mat,rock,masonry]+ridge_materials:
 		material.set_shader_parameter("sun_dir",sun.basis.z)
 		material.set_shader_parameter("weather_state",state)
-		material.set_shader_parameter("bank",mist)
+		material.set_shader_parameter("bank",lerpf(mist,maxf(haze*.19,white),pass_blend))
 	# At the outcrop the cloud sea sits below the fir canopy.
 	var deck:=(1.-smoothstep(34.,92.,Vector2(player.position.x,player.position.z).distance_to(Vector2(272,-300))))*(1.-mist)*(1.-rain)
+	deck=lerpf(deck,(1.-smoothstep(.16,.62,white))*(1.-.87*rain)*(1.-darkness),pass_blend)
 	veil.visible=pocket>.001 or deck>.001
 	if veil.visible:
-		front.set_shader_parameter("deck",Vector3(density,deck,0.))
+		front.set_shader_parameter("deck",Vector3(lerpf(density,cover,.38*pass_blend),deck,dusk))
 		front.set_shader_parameter("front",Vector4(pocket*.92,pocket,110.,drift))
 		front.set_shader_parameter("squall",0.)
 	spray.position=player.position+Vector3.UP*1.65
-	spray.visible=rain>.01
+	spray.visible=rain>.001
 	if spray.visible:
 		rain_mat.set_shader_parameter("weather_state",state)
 		rain_mat.set_shader_parameter("rainfall",rain)
-		rain_mat.set_shader_parameter("snowfall",1. if Scenario.enabled() and Scenario.weather_read().id=="snow" else 0.)
+		rain_mat.set_shader_parameter("snowfall",sky.get("snowfall",0.))
 	# The valley fork is ~89 m from the lookout. Preserve its contrast until
 	# the player moves past D and triggers the chapter's one-off 26 s mist.
 	world.fog_sky_affect=minf(1.,.045+.76*mist+.29*rain)
-	world.fog_density=lerpf(.0031,.00084,high)+.0007*density+(.020 if mode==2 else .0012)*mist+.0029*rain
+	world.fog_density=lerpf(.0031,.00084,high)+.0007*density+lerpf(.0012,.020,fog)*mist+.0029*rain
 	world.fog_density+=.092*white
 	world.fog_density*=1.-.38*smoothstep(134.,158.,player.position.y)*(1.-smoothstep(158.,173.,player.position.y))*(1.-mist)
 	world.fog_light_color=Color("bfd0e0").lerp(Color("a6b7c4"),density).lerp(Color("bdcad5"),mist).lerp(Color("738ca5"),rain)
@@ -209,10 +218,15 @@ func flow(dt:float,timer:float)->void:
 	sun.light_energy=1.48-.90*density-.16*rain+.13*high
 	world.ambient_light_energy=.67+.23*density-.18*rain-.06*high
 	world.ambient_light_color=Color("a1bce5").lerp(Color("bfccde"),density)
-	var opening:=pass_blend*(1.-smoothstep(.21,.74,maxf(density,mist)))
-	sun.light_color=sun.light_color.lerp(Color("ffdfaf"),opening)
-	sun.light_energy=lerpf(sun.light_energy,3.01-1.29*density,opening)
-	world.ambient_light_energy=lerpf(world.ambient_light_energy,.78+.22*density,opening)
-	world.ambient_light_color=world.ambient_light_color.lerp(Color("96b5e7"),opening)
-	world.fog_light_color=world.fog_light_color.lerp(Color("bfd1e4"),opening).lerp(Color("bfd4e7"),white)
+	# Keep the existing rain and whiteout curves, with cooler clear-air fill.
+	var daylight:float=1.-clampf(maxf(mist,rain),0.,1.)
+	world.fog_density+=.00083*daylight
+	sun.light_color=sun.light_color.lerp(Color("fff1db"),.43*daylight)
+	world.ambient_light_energy*=1.-.13*daylight
+	world.ambient_light_color=world.ambient_light_color.lerp(Color("a5bfce"),.48*daylight)
+	world.fog_light_color=world.fog_light_color.lerp(Color("bfd4e7"),white)
+	if pass_blend>0.:Daylight.ridge_light(world,sun,density,haze,rain,white,dusk,darkness,pass_blend)
+	if ridge_materials.size()>1:
+		var haze_color:=world.fog_light_color.srgb_to_linear()*world.fog_light_energy
+		ridge_materials[1].set_shader_parameter("valley_fog",Vector4(haze_color.r,haze_color.g,haze_color.b,world.fog_density))
 

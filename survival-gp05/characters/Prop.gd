@@ -17,8 +17,9 @@ func setup(id:String,opened:bool=false)->void:
 	var silver:=H.mat(Color("#788283"),.35)
 	var orange:=H.mat(Color("#a67f48"),.73)
 	match id:
-		"tent":
+		"tent","collapsed_tent":
 			if opened:
+				var broken:=id=="collapsed_tent"
 				var st:=SurfaceTool.new()
 				st.begin(Mesh.PRIMITIVE_TRIANGLES)
 				fabric=H.mat(Color("ae5624"),.84)
@@ -28,24 +29,44 @@ func setup(id:String,opened:bool=false)->void:
 				var c:=Vector3(0,1.03,-1.07)
 				var d:=Vector3(-.74,0,1.07)
 				var e:=Vector3(.74,0,1.07)
-				var f:=Vector3(0,1.03,1.07)
-				for v in [a,c,d,d,c,f,b,e,c,c,e,f,d,f,e]:
-					st.add_vertex(v)
+				var f:=Vector3(.28,.46,1.07) if broken else Vector3(0,1.03,1.07)
+				if broken:
+					fabric.albedo_color=Color("ad6138")
+					var fold:=Vector3(-.21,.36,.16)
+					for v in [a,c,fold,c,f,fold,f,d,fold,d,a,fold,b,e,c,c,e,f,d,f,e,a,c,Vector3(-.17,.02,-1.2)]:
+						st.add_vertex(v)
+					H.bar(parts,silver,c,fold,.011)
+					H.bar(parts,silver,fold,f,.011)
+					for i in 6:
+						H.box(parts,silver,Vector3(-.18+i*.09,.049,-1.14),Vector3(.13,.021,.70),Vector3(-.22,.09,.26 if i%2 else -.29))
+					H.bar(parts,trim,c,Vector3(-.17,.02,-1.2),.008)
+					H.box(parts,lining,Vector3(.15,.26,-.71),Vector3(.44,.18,.31),Vector3(.28,.23,-.14))
+					var frost:=H.ball(parts,H.mat(Color("ccd4d6")),Vector3(.27,.461,.97),Vector3(.36,.09,.51))
+					frost.name="Frost"
+					frost.hide()
+				if not broken:
+					for v in [a,c,d,d,c,f,b,e,c,c,e,f,d,f,e]:
+						st.add_vertex(v)
 				st.generate_normals()
 				fabric.cull_mode=BaseMaterial3D.CULL_DISABLED
 				H.mesh(parts,st.commit(),fabric,Vector3.ZERO)
 				for segment in [[a,c],[c,b],[d,f],[f,e],[f,c],[a,Vector3(-1.04,0,-1.38)],[b,Vector3(1.04,0,-1.38)],[e,Vector3(1.04,0,1.38)],[d,Vector3(-1.04,0,1.38)]]:
+					if broken and (segment[0]==f and segment[1]==c or absf(segment[1].x)>1.):continue
 					H.bar(parts,lining,segment[0],segment[1],.012)
 				H.box(parts,lining,Vector3(0,.009,0),Vector3(1.43,.018,2.10))
 				for base in [a,b]:
 					var foot:Vector3=base+Vector3(0,0,2.14)
 					H.tape(parts,lining,base+Vector3.UP*.06,foot+Vector3.UP*.06,.065,.08)
 					H.bar(parts,trim,base,c,.021)
+					if broken:
+						H.bar(parts,trim,base,base+Vector3(.31*signf(base.x),-.22,-.21),.006)
+						H.bar(parts,trim,foot,foot+Vector3(.21*signf(base.x),-.24,.18),.006)
+						continue
 					H.bar(parts,lining,base.lerp(c,.17),foot.lerp(f,.17),.01)
 					H.bar(parts,lining,base.lerp(c,.72),foot.lerp(f,.72),.008)
 					H.bar(parts,trim,base,base+Vector3(.46*signf(base.x),-.01,-.42),.006)
 					H.bar(parts,trim,foot,foot+Vector3(.46*signf(base.x),-.01,.42),.006)
-				H.bar(parts,trim,c,f,.016)
+				if not broken:H.bar(parts,trim,c,f,.016)
 				H.bar(parts,lining,c,c+Vector3.DOWN*.16,.008)
 				H.ball(parts,trim,c+Vector3.DOWN*.165,Vector3(.054,.072,.052))
 			else:

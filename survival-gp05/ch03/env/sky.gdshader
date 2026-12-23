@@ -19,19 +19,23 @@ void sky(){
             vec2 cell=az*(.41+.12*k)+vec2(.29,.51)*k;
             vec4 broad=textureLod(field,cell,0.);
             vec4 fine=textureLod(field,cell*1.93+.28,.58);
-            float crest=.033-.033*k+(broad.a-.5)*.087+(broad.b-.5)*.037
+            float slant=dot(az,mix(vec2(-.89,.46),vec2(.63,-.78),k));
+            float crest=.031*slant+(broad.a-.5)*.109+(broad.b-.5)*.043
                         -.018*abs(fine.b-.5)+.009*(fine.g-.5);
             // A few offset shelves break the distant divide where the
             // layered rock intersects the skyline.
             crest+=.009*smoothstep(.37,.54,fine.a+.43*(broad.a-.5))-.004;
+            // Keep the fine edge even on the sunlit side of the divide.
+            crest=ridge_elevation(170.-4.*k+850.*crest+12.*(fine.a-.5),2170.-530.*k);
             float flank=crest-r.y;
             vec4 spur=textureLod(field,cell+vec2(.37*flank,-.22*flank),0.);
-            vec3 color=mix(vec3(.437,.568,.725),vec3(.254,.385,.551),k);
+            vec3 color=mix(vec3(.477,.599,.723),vec3(.303,.426,.566),k);
             color*=.84+.17*spur.a+.12*spur.b+.04*spur.g;
             color=mix(color,vec3(.53,.63,.74),smoothstep(.0,.09,flank)*.43);
             float mask=smoothstep(-.0018,.0018,flank);
             color=mix(color,vec3(.471,.54,.62),.68*smoothstep(.28,.86,overcast));
-            result=mix(result,color,mask);
+            float veil=smoothstep(.31,.82,overcast)*smoothstep(.38,.71,spur.a+.36*(broad.b-.5));
+            result=mix(result,color,mask*(1.-veil*.79));
         }
     }
     float horizon=1.-smoothstep(.0,.37,abs(r.y-.09));

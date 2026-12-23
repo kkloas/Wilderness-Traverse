@@ -1,5 +1,5 @@
 extends Node3D
-## Ridge survey stand. Call build() once after adding this node to the tree.
+## Ridge survey stand. The parent terrain uses world coordinates.
 ## Three surviving uprights, broken struts and a separate instrument group.
 
 const SITE := Vector3(687.0, 280.66, -905.0)
@@ -28,7 +28,7 @@ func build() -> void:
 	if _built:
 		return
 	_built = true
-	global_position = SITE
+	position = SITE
 	_mat = [
 		_finish(Color("#1a1917"), Color("#514438"), Color("#332d25")),
 		_finish(Color("#332c25"), Color("#8c5c3d"), Color("#644637")),

@@ -4,6 +4,7 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 // Shared v0.5.1 surface scans. Keep packed AO/roughness/metal and OpenGL normals linear.
 uniform sampler2D field : repeat_enable,filter_linear_mipmap;
+uniform sampler2D forest_shade : hint_default_black,repeat_disable,filter_linear_mipmap;
 uniform sampler2D tread_sdf : repeat_disable,filter_linear_mipmap;
 uniform sampler2D trail_color : source_color,repeat_enable,filter_linear_mipmap_anisotropic;
 uniform sampler2D trail_arm : repeat_enable,filter_linear_mipmap;
@@ -39,19 +40,32 @@ void fragment(){
     float gully=abs(p.x-30.-.22*(p.y+48.)+(patch_n.a-.5)*3.);
     float shade_band=(1.-smoothstep(2.,12.,gully))*smoothstep(-109.,-60.,p.y)*(1.-smoothstep(-42.,-6.,p.y));
     float cold_wet=max(shade_band,upper*.39);
-    float worn=texture(tread_sdf,(p+vec2(24.,180.))/vec2(320.,304.)).r*6.;
+    vec2 path_uv=(p+vec2(24.,180.))/vec2(320.,304.);
+    float worn=texture(tread_sdf,path_uv).r*6.;
     vec2 q=p-vec2(264.,-83.);
     float hut=1.-smoothstep(2.3,5.,length(q*vec2(.87,1.14))+(patch_n.b-.5)*1.5);
     float forest=smoothstep(2.,10.,pos.y);
-    float breadth=mix(.88,.33,forest)+(patch_n.b-.5)*.29+(detail.b-.5)*.21;
-    float road=1.-smoothstep(breadth-.13,breadth+.21,worn);
-    road*=1.-.42*forest*smoothstep(.48,.73,salt+.31*(detail.g-.5));
+    // One worn footpath, registered to the same bends as the route and map.
+    // The drier inside edge breaks into loose grit, moss and leaf litter.
+    float approach=1.-smoothstep(8.,28.,pos.y);
+    vec4 grain=texture(field,p*.32+detail.ba*.028);
+    float abrasion=.38*(detail.a-.5)+.27*(patch_n.b-.5)+.14*(grain.g-.5);
+    float breadth=mix(.35,.59,approach)+abrasion;
+    float road=1.-smoothstep(breadth-.124,breadth+.216,worn);
+    road*=1.-.33*forest*smoothstep(.48,.73,salt+.31*(detail.g-.5));
+    float margin=smoothstep(.23,.71,worn)*(1.-smoothstep(.85,1.68,worn));
+    float bank_edge=approach*smoothstep(.43,1.97,worn);
+    float damp=bank_edge*(1.-smoothstep(-23.,-.4,p.x))*smoothstep(-26.,27.,p.y);
+    cold_wet=max(cold_wet,damp*.68);
+    cliff=max(cliff,bank_edge*smoothstep(.13,.39,1.-n.y+.16*(detail.g-.5)+.08*(grain.b-.5)));
     vec2 local=p-vec2(49.,-124.);
     float along=dot(local,vec2(.82,-.573));
     float across=dot(local,vec2(.573,.82));
     float edge=length(vec2(along/39.,(across+3.*sin(along*.15))/18.));
     float glade=1.-smoothstep(.64,1.1,edge+.078*sin(across*.55+along*.22)+.16*(salt-.5));
-    road*=1.-.86*glade;
+    // Keep a narrow scuffed centre through the flowering heath.
+    float step_wear=1.-smoothstep(.16+abrasion,.47+abrasion,worn);
+    road=mix(road,step_wear,glade);
     road=max(road,hut*smoothstep(.15,.64,salt));
     vec2 uv=st*.288+.015*patch_n.ba;
     vec2 humus=ridge_uv*.195+.019*patch_n.ag;
@@ -70,6 +84,17 @@ void fragment(){
     float moss_edge=smoothstep(.22,.96,worn+.38*(detail.g-.5))*(1.-hut);
     bed=mix(bed,soil*vec3(.68,.68,.59),.41*(1.-moss_edge));
     vec3 base=mix(bed,soil,road);
+    // Keep the soil visible under the canopy. Moss fills hollows between
+    // weathered plates and copper leaves gather at the shoulder.
+    vec3 herbs=mix(vec3(.032,.064,.014),vec3(.159,.23,.055),smoothstep(.23,.71,salt));
+    herbs*=mix(vec3(.78,1.22,.91),vec3(1.16,.90,.69),smoothstep(-1.,.17,season_tint));
+    herbs*=.48+2.05*mottled+.45*grain.g;
+    float herb_patch=smoothstep(.28,.73,patch_n.r*.51+.34*detail.b+.3*grain.a+.17*damp);
+    base=mix(base,herbs,bank_edge*herb_patch*(.76-.53*litter));
+    float flakes=smoothstep(.5,.79,grain.r*.45+grain.a*.29+detail.g*.26+.12*(1.-road));
+    vec3 loam=mix(.77*soil,soil*vec3(1.52,1.24,.84),smoothstep(.24,.69,detail.b+.22*(grain.a-.5)));
+    base=mix(base,loam,road*approach*.91);
+    base=mix(base,soil*vec3(1.19,.83,.42),margin*flakes*.62*approach);
     vec2 slope_r=texture(alpine_norm,humus).rg*2.-1.;
     slope_r=mat2(vec2(.81,.58),vec2(-.58,.81))*slope_r;
     vec2 relief=mix(slope_r,trail_relief,max(road,litter*.65));
@@ -97,6 +122,10 @@ void fragment(){
     vec3 hillside=mix(vec3(.049,.074,.035),vec3(.16,.117,.062),smoothstep(.28,.75,c.a*.62+c.b*.38));
     hillside=mix(hillside,vec3(.113,.125,.135),rock_slope);
     hillside*=.48+3.4*dot(regional,vec3(.26,.57,.17));
+    float wooded=smoothstep(26.,112.,dist)*smoothstep(.62,.88,n.y);
+    vec3 crown=mix(vec3(.019,.051,.026),vec3(.124,.162,.054),smoothstep(.19,.78,grain.r*.48+patch_n.a*.52));
+    crown*=mix(vec3(.79,1.13,.76),vec3(1.22,.91,.72),smoothstep(-1.,0.,season_tint));
+    hillside=mix(hillside,crown,wooded*.74);
     base=mix(base*mix(.55,1.,arm.r),hillside,far_fade);
     float clump=texture(field,st*.122).g*.61+patch_n.g*.39;
     vec3 fresh=mix(vec3(.049,.114,.039),vec3(.206,.267,.092),smoothstep(.26,.75,clump));
@@ -104,7 +133,32 @@ void fragment(){
     fresh*=mix(.74,1.15,roots)*mix(.72,1.13,smoothstep(.23,.72,salt));
     fresh*=mix(vec3(1.),vec3(1.18,.78,.88),smoothstep(-1.,0.,season_tint));
     fresh*=.46+2.13*mottled+detail.g*.34;
-    base=mix(base,fresh*(1.-.21*road),glade*(1.-cliff)*.89);
+    base=mix(base,fresh,glade*(1.-cliff)*.89*(1.-road));
+    // From the open switchback the ground continues well past the last
+    // grass meshes. Resolve low, broken mats and half-buried rock shelves
+    // on the same hillside, even where the turf scan has lost its grain.
+    float shoulder=1.-smoothstep(51.,99.,length((p-vec2(51.,-122.))*vec2(.83,1.)));
+    float undergrowth=shoulder*(1.-hut)*smoothstep(.37,1.58,worn);
+    if(undergrowth>.001){
+        vec3 w=n*n;
+        vec3 block=pos*.15+.038*patch_n.rgb;
+        vec4 tufts=texture(field,block.xy)*w.z+texture(field,block.zy)*w.x+grain*w.y;
+        float lit=smoothstep(.29,.73,.52*tufts.b+.26*salt+.31*detail.g-.13*n.z);
+        float humid=smoothstep(.21,.74,.51*tufts.g+.33*patch_n.r+.24*grain.a+.14*n.z);
+        vec3 yew=mix(vec3(.013,.036,.015),vec3(.125,.172,.052),lit);
+        yew*=mix(vec3(.86,1.02,.88),vec3(1.62,.85,.55),smoothstep(-1.,.04,season_tint));
+        float tuft=humid*(.32+.48*far_fade+.18*(1.-glade));
+        vec3 fleece=mix(base,yew,tuft);
+        float gash=smoothstep(.11,.37,1.-n.y+.22*(tufts.r-.5)+.19*(detail.b-.5));
+        vec3 slate=texture(lichen_color,block.xy).rgb*w.z+texture(lichen_color,block.zy).rgb*w.x+mottled*w.y;
+        float mineral=smoothstep(.018,.171,slate.g+.041*(grain.r-.5));
+        vec3 outcrop=mix(vec3(.032,.032,.026),vec3(.202,.188,.164),mineral);
+        outcrop*=.61+.76*tufts.a+.22*detail.g;
+        fleece=mix(fleece,outcrop,gash*(1.-.53*humid));
+        fleece*=clamp(.41+.56*tufts.r+.56*detail.b+.35*(grain.g-.5),.37,1.48);
+        base=mix(base,fleece,undergrowth);
+        bump+=undergrowth*.41*vec3(tufts.b-.5,0.,tufts.r-.5);
+    }
     float wetness=clamp(.025+.80*cold_wet+.13*shade_band+.28*(salt-.28)+weather_state.y*.73,0.,1.);
     float puddle=smoothstep(.46,.71,detail.a*.31+patch_n.b*.41+patch_n.a*.28)*smoothstep(.74,1.,n.y)*wetness;
     // Contact only: keep the original height map and path geometry untouched.
@@ -121,15 +175,24 @@ void fragment(){
     vec2 log_axis=vec2(7.2,-4.2);
     vec2 log_pt=root-log_axis*clamp(dot(root,log_axis)/dot(log_axis,log_axis),0.,1.);
     ao*=1.-.62*exp(-dot(log_pt,log_pt)*.39);
+    float contact=texture(forest_shade,path_uv).r;
+    float bounds=min(min(path_uv.x,path_uv.y),min(1.-path_uv.x,1.-path_uv.y));
+    base*=1.-.69*contact*smoothstep(0.,.018,bounds);
     float bank_fog=ribbon_fog(pos,CAMERA_POSITION_WORLD);
     float haze=smoothstep(64.,275.,dist);
     float clouds=cloud_shade(pos);
     float dark=1.-wetness*(.31+.19*puddle);
+    base*=1.-.17*road*forest;
     base*=mix(vec3(1.055,1.014,.93),vec3(.71,.845,.77),shade_band*(.81+.19*patch_n.b));
     float drift=smoothstep(.33,.78,c.r*.58+patch_n.g*.42);
     base*=mix(vec3(.86,1.11,.93),vec3(1.19,1.01,.83),drift);
     base*=mix(vec3(1.),vec3(.85,1.13,.91),max(-season_tint,0.)*(1.-road));
-    base=mix(base,vec3(.60,.70,.79),max(season_tint,0.)*smoothstep(.64,.96,n.y)*(.31+.53*drift)*(1.-.61*road));
+    if(season_tint>0.){
+        float cover=smoothstep(.12,.89,drift+.33*(detail.g-.5)+.21*(patch_n.a-.5));
+        float snow=smoothstep(.56,.94,n.y)*(.31+.59*cover)*(1.-.65*road);
+        base=mix(base,vec3(1.06,.96,.83)*dot(base,vec3(.29,.58,.13)),.78);
+        base=mix(base,vec3(.60,.69,.77)*(.89+.21*detail.b),snow);
+    }
     ALBEDO=base*mix(.68,1.11,c.a)*dark*mix(ao,1.,smoothstep(32.,74.,dist))*(.15+.85*clouds)*(1.-bank_fog);
     EMISSION=vec3(.061,.099,.153)*haze+vec3(.42,.51,.61)*bank_fog;
     ROUGHNESS=mix(mix(.54,.96,arm.g),.48-.26*puddle,wetness);

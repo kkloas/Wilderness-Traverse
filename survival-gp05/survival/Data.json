@@ -136,6 +136,17 @@
     },
     "stackable": false
   },
+  "wild_track": {
+    "id": "wild_track",
+    "name": "网友轨迹(有腿就行)",
+    "price": 15,
+    "weight_kg": 0.0,
+    "category": "tool",
+    "effects": {
+      "track": true
+    },
+    "stackable": false
+  },
   "paper_map": {
     "id": "paper_map",
     "name": "纸质地图和指南针",
@@ -976,6 +987,15 @@
     "effects": {
       "chair_rest": 0.35
     },
+    "stackable": false
+  },
+  "phone": {
+    "id": "phone",
+    "name": "智能手机",
+    "price": 0,
+    "weight_kg": 0,
+    "category": "tool",
+    "effects": {},
     "stackable": false
   }
 }

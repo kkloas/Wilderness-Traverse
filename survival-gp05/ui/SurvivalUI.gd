@@ -1,4 +1,5 @@
 extends CanvasLayer
+const Report=preload("res://survival/Report.gd")
 signal command(action:String,payload:Dictionary)
 var view:Dictionary={}
 var phase:="prep"
@@ -17,6 +18,7 @@ var tex_div:Texture2D
 
 var screen:Variant
 var veil:ColorRect
+var _result_show_all:=false
 
 func _style(bg:Color,border:Color,edge:int=1)->StyleBoxFlat:
 	var st:=StyleBoxFlat.new()
@@ -149,12 +151,28 @@ void fragment(){
 	add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	get_viewport().size_changed.connect(_fit_result)
+
+func _fit_result()->void:
+	if phase!="result" and overlay!="pause":return
+	var extent:=get_viewport().get_visible_rect().size
+	if extent.x<=0. or extent.y<=0.:return
+	# Reserve room for the score modifiers and both actions on short windows.
+	var factor:=minf(extent.x/1440.,extent.y/840.)
+	root.scale=Vector2.ONE*factor
+	root.size=extent/factor
 
 func _screen(mode:String)->void:
 	for child in root.get_children():
 		root.remove_child(child)
 		child.queue_free()
 	panel=null
+	if mode in ["result","pause"]:
+		root.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		_fit_result()
+	else:
+		root.scale=Vector2.ONE
+		root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	veil.visible=mode!="hud"
 	veil.material.set_shader_parameter("darkness",0. if mode=="prep" else .69)
 	screen.set_screen(mode)
@@ -444,7 +462,7 @@ func _stat_cell(grid:GridContainer,kicker_txt:String,val_txt:String,accent_col:C
 func music_panel()->void:
 	var music:Variant=get_node("/root/Scenario").music
 	if not is_instance_valid(music):return
-	var box:=_ghost_card(Vector4(.07,.20,.44,.20))
+	var box:=_ghost_card(Vector4(.07,.08,.44,.08))
 	_kicker(box,"随身听  ·  离线播放")
 	var title:=_label(box,"",25)
 	title.autowrap_mode=TextServer.AUTOWRAP_OFF
@@ -555,7 +573,9 @@ func set_overlay(kind:String)->void:
 	_screen("hud" if overlay.is_empty() else overlay)
 	command.emit("overlay",{"name":kind,"open":not overlay.is_empty()})
 	if overlay in ["","bag","profile","map"]:return
-	panel=_ghost_card(Vector4(.56,.20,.93,.20))
+	if overlay=="pause" and get_node("/root/Scenario").has_node("Handheld"):return
+	panel=_ghost_card(Vector4(.56,.06,.93,.06))
+	panel.add_theme_constant_override("separation",6)
 	_kicker(panel,"0%d %s  ·  行前及途中设置"%[int(view.get("chapter",1)),str(view.chapter_name)])
 	if overlay=="pause":
 		music_panel()
@@ -564,7 +584,7 @@ func set_overlay(kind:String)->void:
 		_kicker(panel,"视听与界面")
 		_toggle_btn(panel,"镜头步态起伏",bool(view.get("opt_bob",true)),"toggle_bob")
 		_toggle_btn(panel,"呼吸与心跳声",bool(view.get("opt_audio_pulse",true)),"toggle_pulse")
-		_toggle_btn(panel,"失温与高心率镜头",bool(view.effects),"toggle_effects")
+		_toggle_btn(panel,"眩晕 / 高反 / 失温 / 心率特效",bool(view.effects),"toggle_effects")
 		_toggle_btn(panel,"顶部进度读数",not bool(view.get("hide_progress",false)),"toggle_progress")
 		var mix:Variant=get_node("/root/Scenario").get("audio_mix")
 		if is_instance_valid(mix):
@@ -574,6 +594,7 @@ func set_overlay(kind:String)->void:
 			_volume_slider(panel,"脚步拟音","foley",mix)
 			_volume_slider(panel,"人声生理","voice",mix)
 		_rule(panel)
+		_btn(panel,"脱困  /  带车返回山路" if view.touring else "脱困  /  挤出障碍, 手臂会擦伤","unstuck")
 		_btn(panel,"结束本次穿越并返回主菜单","restart")
 	var b:=Button.new()
 	_dress_button(b,true)
@@ -584,7 +605,17 @@ func set_overlay(kind:String)->void:
 	b.grab_focus()
 
 func _input(event:InputEvent)->void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F11 and screen.desktop:
+		screen.change_display("fullscreen")
+		get_viewport().set_input_as_handled()
+		return
 	if phase!="play" or not event is InputEventKey or not event.pressed or event.echo:return
+	var sim:Variant=get_node("/root/Scenario")
+	if event.physical_keycode==KEY_ESCAPE and sim.discoveries.card!="":
+		sim.discoveries.close()
+		sim.repaint()
+		get_viewport().set_input_as_handled()
+		return
 	var kind:=""
 	match event.physical_keycode:
 		KEY_TAB:kind="bag"
@@ -600,114 +631,308 @@ func _minutes(t:float)->String:
 	return "%02d:%02d"%[floori(total/60.),total%60]
 
 func _entry(id:String)->String:
-	if id.begins_with("recovered:"):return "外伤恢复"
-	if id.begins_with("wound:"):
-		if view.get("season",0)==2:return "跌倒"
-		var core:Variant=get_node("/root/Scenario").core
-		return core.PARTS[id.get_slice(":",1)]+"  /  "+core.TRAUMA[int(id.get_slice(":",2))]
-	match id:
-		"slide:start":return "失足滑下陡坡"
-		"rescue":return "发出求救"
-		"rescue_whistle":return "吹响救生哨协助定位"
-		"shout":return "大声呼救"
-		"located":return "回应搜救队"
-		"reached":return "救援队抵达"
-		"fatal_fall":return "致命撞击或坠落"
-		"slide:land":return "在坡面稳住"
-		"slide:injury":return "滑坠受伤"
-		"sprain":return "跌倒" if view.get("season",0)==2 else "摔倒扭伤"
-		"camp_pitch":return "在背风处扎帐休整"
-		"chapter:2":return "离开旧棚, 进入林线"
-		"chapter:3":return "穿过岩门, 抵达敖山大梁"
-		"chapter:4":return "离开导向架, 进入迷脊"
-		"chapter:5":return "越过缺口, 进入冰斗"
-	if id.begins_with("use:"):
-		var key:=id.trim_prefix("use:")
-		if key=="water":return "饮水补给"
-		if key=="thermos":return "喝下热姜茶"
-		if key=="bar":return "吃下能量棒"
-		if key=="jerky":return "吃下牛肉干"
-		if key=="energy_gel":return "吸食能量胶"
-		if key=="biscuit":return "吃下压缩饼干"
-		if key=="electrolyte":return "冲服电解质"
-		if key=="painkiller":return "服用止痛片"
-		if key=="warmer":return "贴上暖宝宝"
-		if key=="toothpaste":return "断粮绝境中靠薄荷牙膏吊着一口气"
-		if key=="lnt_bag":return "套上无痕垃圾袋应急挡风防雨"
-		return "使用"+str(view.get("catalog",{}).get(key,{}).get("name","补给"))
-	if id.begins_with("photo:"):return "观景点咔嚓打卡（"+id.trim_prefix("photo:")+"）"
-	if id.begins_with("camp:"):return "搜索旧营地" if id=="camp:relic_camp" else "搜索营地"
-	return str({"lookback:pale_cleft":"在白裂石回望台看清了两条来路","unstable_footing":"脚步不稳, 失足风险上升","slip":"滑倒受伤","poncho_torn":"山脊大风撕破了一次性雨衣","tomato_crushed":"滑倒压烂了一盒圣女果","fake_shell_soaked":"99元冲锋衣涂层透水，里外皆湿","cheap_bank_frozen":"杂牌充电宝低温罢工","backup_power_cheap":"用杂牌充电宝勉强补电","umbrella_flipped":"山风将折叠伞吹翻报废","watermelon_smashed":"摔跤把山顶冰西瓜摔稀碎","biscuit_regret":"饿极想起刚才嫌重扔掉的压缩干粮","ul_irony":"牙刷锯了 3.5 克，包却沉得要命","battery_low":"手机电量不足","battery_depleted":"手机断电","cold":"感冒","fever":"发热","recovered":"身体恢复","backup_power":"使用备用电源"}.get(id,""))
+	return str(Report.describe_event(id,view.get("catalog",{}),int(view.get("season",0))).get("text",""))
 
-func _report_log(source:Array)->void:
-	var events:Array[Dictionary]=[]
-	for item in source:
-		if item is Dictionary and item.has("at") and not _entry(str(item.get("id",""))).is_empty():
-			events.append(item)
-	_rule(panel)
-	_kicker(panel,"沿途关键记录 · %d 条"%events.size())
-	if events.is_empty():
-		var empty_lbl:=_label(panel,"本程推进平稳，途中未触发异常险情或记录事件。",15)
+func _pill(text:String,col:Color,bg_alpha:float=0.14,font_pt:int=13)->PanelContainer:
+	var box:=PanelContainer.new()
+	var st:=StyleBoxFlat.new()
+	st.bg_color=Color(col,bg_alpha)
+	st.border_color=Color(col,0.45)
+	st.set_border_width_all(1)
+	st.set_corner_radius_all(4)
+	st.content_margin_left=8
+	st.content_margin_right=8
+	st.content_margin_top=2
+	st.content_margin_bottom=2
+	box.add_theme_stylebox_override("panel",st)
+	var l:=Label.new()
+	l.text=text
+	l.add_theme_font_override("font",ui_bold)
+	l.add_theme_font_size_override("font_size",font_pt)
+	l.add_theme_color_override("font_color",col)
+	box.add_child(l)
+	return box
+
+func _grade_stamp(parent:HBoxContainer,rep:Dictionary)->void:
+	var gcol:Color=rep.grade_color
+	var box:=PanelContainer.new()
+	var st:=StyleBoxFlat.new()
+	st.bg_color=Color(gcol,0.14)
+	st.border_color=Color(gcol,0.72)
+	st.set_border_width_all(2)
+	st.set_corner_radius_all(6)
+	st.content_margin_left=14
+	st.content_margin_right=14
+	st.content_margin_top=4
+	st.content_margin_bottom=4
+	box.add_theme_stylebox_override("panel",st)
+	parent.add_child(box)
+	var hb:=HBoxContainer.new()
+	hb.add_theme_constant_override("separation",10)
+	box.add_child(hb)
+	var gl:=Label.new()
+	gl.text=str(rep.grade)
+	gl.add_theme_font_override("font",ui_serif)
+	gl.add_theme_font_size_override("font_size",28)
+	gl.add_theme_color_override("font_color",gcol)
+	hb.add_child(gl)
+	var vb:=VBoxContainer.new()
+	vb.add_theme_constant_override("separation",0)
+	hb.add_child(vb)
+	var k:=Label.new()
+	k.text="综合评级"
+	k.add_theme_font_override("font",ui_font)
+	k.add_theme_font_size_override("font_size",11)
+	k.add_theme_color_override("font_color",Color("#a4b4b5"))
+	vb.add_child(k)
+	var tl:=Label.new()
+	tl.text=str(rep.grade_title)
+	tl.add_theme_font_override("font",ui_bold)
+	tl.add_theme_font_size_override("font_size",15)
+	tl.add_theme_color_override("font_color",palette)
+	vb.add_child(tl)
+
+func _verdict_card(parent:VBoxContainer,rep:Dictionary,accent:Color)->void:
+	var box:=PanelContainer.new()
+	var st:=StyleBoxFlat.new()
+	st.bg_color=Color("#0a131788")
+	st.border_color=accent
+	st.border_width_left=3
+	st.set_corner_radius_all(4)
+	st.content_margin_left=12
+	st.content_margin_right=12
+	st.content_margin_top=8
+	st.content_margin_bottom=8
+	box.add_theme_stylebox_override("panel",st)
+	parent.add_child(box)
+	var vb:=VBoxContainer.new()
+	vb.add_theme_constant_override("separation",4)
+	box.add_child(vb)
+	var v_lbl:=_label(vb,str(rep.verdict),16)
+	v_lbl.add_theme_font_override("font",ui_bold)
+	v_lbl.add_theme_color_override("font_color",Color("#fff2d6"))
+	var r_lbl:=_label(vb,str(rep.recap),13)
+	r_lbl.add_theme_color_override("font_color",Color("#b9c8c5"))
+
+func _score_bars(parent:VBoxContainer,rep:Dictionary)->void:
+	var detail:Dictionary=rep.get("score_detail",{})
+	if detail.is_empty():return
+	var dims:=[
+		["行程",float(detail.get("progress",0.)),30.0,Color("#9cd4b7")],
+		["体况",float(detail.get("condition",0.)),25.0,Color("#7ec8f2")],
+		["控稳",float(detail.get("stability",0.)),15.0,Color("#e2b659")],
+		["续航",float(detail.get("supply",0.)),15.0,Color("#ff8a3d")],
+		["探索",float(detail.get("explore",0.)),15.0,Color("#d8a657")]
+	]
+	var row:=HBoxContainer.new()
+	row.add_theme_constant_override("separation",8)
+	parent.add_child(row)
+	for d_item in dims:
+		var cell:=PanelContainer.new()
+		cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var st:=StyleBoxFlat.new()
+		st.bg_color=Color("#0a131744")
+		st.border_color=Color("#e7e1cc22")
+		st.set_border_width_all(1)
+		st.set_corner_radius_all(3)
+		st.content_margin_left=7
+		st.content_margin_right=7
+		st.content_margin_top=4
+		st.content_margin_bottom=5
+		cell.add_theme_stylebox_override("panel",st)
+		row.add_child(cell)
+		var vb:=VBoxContainer.new()
+		vb.add_theme_constant_override("separation",3)
+		cell.add_child(vb)
+		var top:=HBoxContainer.new()
+		vb.add_child(top)
+		var name_l:=_label(top,str(d_item[0]),12)
+		name_l.autowrap_mode=TextServer.AUTOWRAP_OFF
+		name_l.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		name_l.add_theme_color_override("font_color",Color("#a4b4b5"))
+		var val_l:=_label(top,"%.1f/%d"%[float(d_item[1]),int(d_item[2])],12)
+		val_l.autowrap_mode=TextServer.AUTOWRAP_OFF
+		val_l.add_theme_font_override("font",ui_bold)
+		val_l.add_theme_color_override("font_color",d_item[3])
+		var bar:=ProgressBar.new()
+		bar.show_percentage=false
+		bar.max_value=float(d_item[2])
+		bar.value=clampf(float(d_item[1]),0.,float(d_item[2]))
+		bar.custom_minimum_size.y=4
+		var bg_st:=StyleBoxFlat.new()
+		bg_st.bg_color=Color("#ffffff14")
+		bg_st.set_corner_radius_all(2)
+		var fg_st:=StyleBoxFlat.new()
+		fg_st.bg_color=d_item[3]
+		fg_st.set_corner_radius_all(2)
+		bar.add_theme_stylebox_override("background",bg_st)
+		bar.add_theme_stylebox_override("fill",fg_st)
+		vb.add_child(bar)
+	var mods:Array=detail.get("modifiers",[])
+	if not mods.is_empty():
+		var flow:=HFlowContainer.new()
+		flow.add_theme_constant_override("h_separation",6)
+		flow.add_theme_constant_override("v_separation",4)
+		parent.add_child(flow)
+		for m in mods:
+			var delta:=int(m.get("delta",0))
+			var col:=Color("#9cd4b7") if delta>0 else Color("#eb6148")
+			var sign_s:="%+d"%delta
+			flow.add_child(_pill("%s %s"%[sign_s,str(m.get("label",""))],col,0.13,12))
+
+func _render_log_rows(log_rows:VBoxContainer,items:Array)->void:
+	for child in log_rows.get_children():
+		log_rows.remove_child(child)
+		child.queue_free()
+	if items.is_empty():
+		var empty_lbl:=_label(log_rows,"本程推进平稳，途中未触发异常险情或奇遇梗事件。",14)
 		empty_lbl.add_theme_color_override("font_color",Color("#8ca0a3"))
-		var pad:=Control.new()
-		pad.size_flags_vertical=Control.SIZE_EXPAND_FILL
-		panel.add_child(pad)
 		return
-	var log_rows:=_list(panel)
-	for item in events:
+	for item in items:
 		var line:=HBoxContainer.new()
+		line.add_theme_constant_override("separation",8)
+		line.custom_minimum_size.y=27.
 		log_rows.add_child(line)
-		var when:=_kicker(line,_minutes(float(item.at)))
-		line.custom_minimum_size.y=32.
-		when.custom_minimum_size.x=64
-		_label(line,_entry(str(item.id)),16).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var when:=_kicker(line,str(item.time))
+		when.custom_minimum_size.x=48
+		var tag_col:Color=item.color
+		var tag_lbl:=Label.new()
+		tag_lbl.text="[%s]"%str(item.tag)
+		tag_lbl.add_theme_font_override("font",ui_bold)
+		tag_lbl.add_theme_font_size_override("font_size",13)
+		tag_lbl.add_theme_color_override("font_color",tag_col)
+		tag_lbl.custom_minimum_size.x=46
+		line.add_child(tag_lbl)
+		var suffix:="" if int(item.count)<=1 else "  ×%d"%int(item.count)
+		var msg:=_label(line,str(item.text)+suffix,14)
+		msg.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		msg.add_theme_color_override("font_color",palette if str(item.tag) in ["章节","翻车","险情","奇遇"] else Color("#c9d4d0"))
+
+func _report_log(rep:Dictionary)->void:
+	var highlights:Array=rep.highlights
+	var all_events:Array=rep.all_events
+	var shown:Array=all_events if _result_show_all else highlights
+	if not _result_show_all and highlights.is_empty() and not all_events.is_empty():
+		shown=all_events
+	_rule(panel)
+	var head:=HBoxContainer.new()
+	head.add_theme_constant_override("separation",8)
+	panel.add_child(head)
+	var title_lbl:=_kicker(head,"行进大事记 · %d 条"%shown.size())
+	var sum_lbl:=_label(head,str(rep.log_summary),12)
+	sum_lbl.autowrap_mode=TextServer.AUTOWRAP_OFF
+	sum_lbl.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	sum_lbl.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	sum_lbl.add_theme_color_override("font_color",Color("#8ca0a3"))
+	var toggle_btn:Button=null
+	if all_events.size()>highlights.size() and not highlights.is_empty():
+		toggle_btn=Button.new()
+		_dress_button(toggle_btn,false)
+		toggle_btn.custom_minimum_size=Vector2(118,26)
+		toggle_btn.add_theme_font_size_override("font_size",12)
+		toggle_btn.text="只看精华 (%d)"%highlights.size() if _result_show_all else "查看全部 (%d)"%all_events.size()
+		head.add_child(toggle_btn)
+	var log_rows:=_list(panel)
+	var scroll:=log_rows.get_parent() as ScrollContainer
+	if scroll!=null:scroll.custom_minimum_size.y=110.
+	_render_log_rows(log_rows,shown)
+	if toggle_btn!=null:
+		toggle_btn.pressed.connect(func()->void:
+			_result_show_all=not _result_show_all
+			var next:Array=all_events if _result_show_all else highlights
+			title_lbl.text="行进大事记 · %d 条"%next.size()
+			toggle_btn.text="只看精华 (%d)"%highlights.size() if _result_show_all else "查看全部 (%d)"%all_events.size()
+			_render_log_rows(log_rows,next))
 
 func show_result(data:Dictionary)->void:
 	phase="result";overlay=""
+	_result_show_all=false
 	_screen("result")
-	panel=_ghost_card(Vector4(.09,.12,.56,.88))
-	_kicker(panel,"秦岭穿越  ·  "+("五章穿越" if view.five else ("三章全线" if view.full_route else "天脊单章"))+"  ·  穿越结算报告")
+	var rep:Dictionary=Report.build(data,view)
+	panel=_ghost_card(Vector4(.055,.055,.585,.945))
+	panel.add_theme_constant_override("separation",8)
+	var tour:=bool(data.get("touring",view.get("touring",false)))
+	_kicker(panel,"秦岭穿越  /  骑行畅游  /  旅程回顾" if tour else "秦岭穿越  /  生存模式  /  穿越结算报告")
 	var outcome:=str(data.get("outcome",""))
-	var title:Variant={"rescued":"救援撤离","success":"抵达终点","arrived":"抵达终点","completed":"抵达终点","evacuated":"安全撤离","evacuation":"安全撤离","failed":"穿越失败","dead":"穿越失败"}.get(outcome,outcome)
-	_label(panel,str(title),44)
+	var top_row:=HBoxContainer.new()
+	top_row.add_theme_constant_override("separation",12)
+	panel.add_child(top_row)
+	var title_box:=VBoxContainer.new()
+	title_box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	title_box.add_theme_constant_override("separation",2)
+	top_row.add_child(title_box)
+	_label(title_box,str(rep.title),38)
 	var s:Dictionary=data.get("state",data)
 	var reason:=str(data.get("reason",""))
 	if outcome in ["failed","dead","rescued"] and reason!="":
-		var rlbl:=_label(panel,"原因："+reason,16)
+		var rlbl:=_label(title_box,"原因："+reason,15)
 		rlbl.add_theme_color_override("font_color",Color("#ff9d81"))
-	_rule(panel)
+	elif outcome in ["success","arrived","completed"] and not tour:
+		var slbl:=_label(title_box,"保护区出口登记：已记录出山轨迹，请自觉前往护林站领普法大合照",14)
+		slbl.add_theme_color_override("font_color",Color("#9cd4b7"))
+	_grade_stamp(top_row,rep)
+	_verdict_card(panel,rep,rep.grade_color)
 	var stats_grid:=GridContainer.new()
 	stats_grid.columns=3
-	stats_grid.add_theme_constant_override("h_separation",10)
-	stats_grid.add_theme_constant_override("v_separation",10)
+	stats_grid.add_theme_constant_override("h_separation",8)
+	stats_grid.add_theme_constant_override("v_separation",6)
 	panel.add_child(stats_grid)
 	var score:Variant=data.get("score",s.get("score"))
 	var low_t:=float(s.lowest_temperature) if s.has("lowest_temperature") else float(s.get("temperature",37.))
 	_stat_cell(stats_grid,"行进距离","%.0f m"%float(s.get("distance",0)),Color("#f3efe2"))
 	_stat_cell(stats_grid,"穿越用时",_minutes(float(s.get("elapsed",0))),Color("#f3efe2"))
-	_stat_cell(stats_grid,"综合评分",("%.1f"%float(score)) if score!=null else "—",Color("#ff8a3d"))
-	_stat_cell(stats_grid,"剩余生命","%d"%int(s.get("hp",0)),Color("#9cd4b7") if int(s.get("hp",0))>=50 else Color("#eb6148"))
-	_stat_cell(stats_grid,"最低体温","%.1f°C"%low_t,Color("#7ec8f2") if low_t<35.8 else Color("#f3efe2"))
-	var wt_txt:="%.2f → %.2f kg"%[float(s.initial_weight),float(s.weight)] if (s.has("initial_weight") and s.has("weight")) else "%.2f kg"%float(view.get("weight",0.))
-	_stat_cell(stats_grid,"负重变化",wt_txt,Color("#a8b8b8"))
+	if tour:
+		_stat_cell(stats_grid,"骑行距离","%.0f m"%float(s.get("ride_distance",0)),Color("#9cd4b7"))
+	else:
+		_stat_cell(stats_grid,"综合评分",("%.1f"%float(score)) if score!=null else "—",Color("#ff8a3d"))
+		_stat_cell(stats_grid,"剩余生命","%d"%int(s.get("hp",0)),Color("#9cd4b7") if int(s.get("hp",0))>=50 else Color("#eb6148"))
+		_stat_cell(stats_grid,"最低体温","%.1f°C"%low_t,Color("#7ec8f2") if low_t<35.8 else Color("#f3efe2"))
+		var wt_txt:="%.2f → %.2f kg"%[float(s.initial_weight),float(s.weight)] if (s.has("initial_weight") and s.has("weight")) else "%.2f kg"%float(view.get("weight",0.))
+		_stat_cell(stats_grid,"负重变化",wt_txt,Color("#a8b8b8"))
 
-	var badges:=PackedStringArray()
-	if int(s.get("camps",0))>0:badges.append("营地探索 %d 处"%int(s.camps))
-	if int(s.get("lnt_count",0))>0:badges.append("无痕山林 · 带走废料 %d 件"%int(s.get("lnt_count",0)))
-	if low_t>=36.0 and outcome in ["success","arrived","completed"]:badges.append("稳健控温 · 全程未失温")
-	if bool(s.get("pseudo_ul",false)):badges.append("「伪轻量化大师」")
-	var pc:=int(s.get("photo_count",0))
-	if pc>0:badges.append("山系打卡出片 %d 张 · 「%s」"%[pc,"山系摄影大师" if pc>=3 else "山系打卡达人"])
-	if not badges.is_empty():
-		var b_lbl:=_label(panel,"   ·   ".join(badges),15)
-		b_lbl.add_theme_color_override("font_color",Color("#9cd4b7"))
+	if not tour:_score_bars(panel,rep)
+	_report_log(rep)
 
-	_report_log(data.get("events",s.get("events",[])))
-	var side:=_ghost_card(Vector4(.60,.10,.91,.90))
-	_kicker(side,"归队定格  ·  FIELD KIT")
+	var side:=_ghost_card(Vector4(.61,.055,.945,.945))
+	side.add_theme_constant_override("separation",8)
+	_kicker(side,str(rep.side_kicker))
 	_preview(side)
-	var b:=_btn(panel,"返回主菜单","restart")
+	var cite_box:=PanelContainer.new()
+	var cite_st:=StyleBoxFlat.new()
+	cite_st.bg_color=Color(rep.grade_color,0.10)
+	cite_st.border_color=Color(rep.grade_color,0.45)
+	cite_st.set_border_width_all(1)
+	cite_st.set_corner_radius_all(4)
+	cite_st.content_margin_left=10
+	cite_st.content_margin_right=10
+	cite_st.content_margin_top=6
+	cite_st.content_margin_bottom=6
+	cite_box.add_theme_stylebox_override("panel",cite_st)
+	side.add_child(cite_box)
+	var cite_lbl:=_label(cite_box,str(rep.citation),13)
+	cite_lbl.add_theme_color_override("font_color",palette)
+	var badges:Array=rep.badges
+	if not badges.is_empty():
+		var bflow:=HFlowContainer.new()
+		bflow.add_theme_constant_override("h_separation",6)
+		bflow.add_theme_constant_override("v_separation",6)
+		side.add_child(bflow)
+		for b_item in badges:
+			bflow.add_child(_pill(str(b_item.text),b_item.color,0.15,12))
+
+	var btn_row:=HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation",12)
+	panel.add_child(btn_row)
+	var b:=_btn(btn_row,"返回主菜单","restart")
 	_dress_button(b,true)
-	b.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN
-	b.custom_minimum_size=Vector2(380,52)
+	b.custom_minimum_size=Vector2(260,48)
+	var copy_btn:=Button.new()
+	_dress_button(copy_btn,false)
+	copy_btn.text="复制本局战报"
+	copy_btn.custom_minimum_size=Vector2(170,48)
+	btn_row.add_child(copy_btn)
+	var share_txt:=str(rep.share_text)
+	copy_btn.pressed.connect(func()->void:
+		if DisplayServer.get_name()!="headless":DisplayServer.clipboard_set(share_txt)
+		copy_btn.text="已复制战报")
 	b.grab_focus()

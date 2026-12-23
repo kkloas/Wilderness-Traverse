@@ -227,10 +227,9 @@ func tick(owner_sim: Variant, dt: float) -> void:
 		foley_lp.cutoff_hz = lerpf(18000., 1400., muffle_amt)
 
 	if not owner_sim.qaa and owner_sim.phase == "play" and is_instance_valid(rain_player) and rain_player.stream != null:
-		var wx: Dictionary = owner_sim.weather_read()
-		var rain_val := float(wx.get("rain", 0.))
-		var is_snow := str(wx.get("id", "")) == "snow"
-		var target_rain := clampf(rain_val, 0., 1.) if (not is_snow and rain_val > .05) else 0.
+		var wx: Dictionary = owner_sim.atmosphere
+		var rain_val := float(wx.get("rain", 0.)) * (1. - float(wx.get("snowfall", 0.)))
+		var target_rain := clampf(rain_val, 0., 1.) if rain_val > .05 else 0.
 		rain_level = move_toward(rain_level, target_rain, dt * 1.4)
 		if rain_level > .01:
 			var shelter_db := -5.5 if owner_sim.tent_until > 0. else 0.

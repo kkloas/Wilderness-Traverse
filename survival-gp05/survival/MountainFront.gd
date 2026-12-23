@@ -2,8 +2,8 @@ extends RefCounted
 
 # Local mountain squalls run on the survival clock, independent of map and HUD queries.
 const WARNING:=18.
-const RISE:=12.
-const FADE:=16.
+const RISE:=16.
+const FADE:=20.
 const LABELS:={"wind":"山脊阵风","rain":"强冷雨","fog":"浓雾强风","snow":"暴风雪"}
 var rng:=RandomNumberGenerator.new()
 var season:=-1
@@ -19,7 +19,7 @@ func configure(seed_value:int,index:int)->void:
 	age=0.
 	next_roll=rng.randf_range(18.,32.)
 
-func advance(dt:float,altitude:float)->void:
+func advance(dt:float,altitude:float,openness:=1.,moisture:=1.)->void:
 	if season<0:return
 	if altitude<=2800.:
 		kind=""
@@ -31,21 +31,26 @@ func advance(dt:float,altitude:float)->void:
 	if next_roll>0.:return
 	# Even a successful roll leaves a gap before the next warning.
 	next_roll=rng.randf_range(128.,168.)
-	var exposure:=smoothstep(2800.,3400.,altitude)
+	var exposure:=smoothstep(2800.,3400.,altitude)*lerpf(.60,1.,openness)
 	if rng.randf()>=exposure*[.27,.50,.72][season]:return
 	var roll:=rng.randf()
-	if season==2:kind="snow" if roll<.72 else ("fog" if roll<.88 else "wind")
-	else:kind="wind" if roll<.36 else ("fog" if roll<.64 else "rain")
+	var wet_chance:=minf(.85,(.72 if season==2 else .36)*moisture)
+	if roll>1.-wet_chance:kind="snow" if season==2 else "rain"
+	else:kind="fog" if roll>(1.-wet_chance)*.56 else "wind"
 	age=-WARNING
 	duration=RISE+rng.randf_range(24.,38.)+FADE
 
 func apply(w:Dictionary,altitude:float)->void:
 	if kind=="" or altitude<=2800.:return
+	var envelope:=smoothstep(0.,FADE,duration-age)*smoothstep(2800.,2970.,altitude)
+	var cloud:=smoothstep(-WARNING,RISE,age)*envelope
+	w.sky_density=lerpf(w.sky_density,maxf(.85,w.sky_density),cloud)
+	w.low_clouds=lerpf(w.low_clouds,maxf(.86,w.low_clouds),cloud)
 	if age<0.:
 		w.warning=kind
 		w["alpine_warning"]=LABELS[kind]
 		return
-	var strength:=smoothstep(0.,RISE,age)*smoothstep(0.,FADE,duration-age)*smoothstep(2800.,2970.,altitude)
+	var strength:=smoothstep(0.,RISE,age)*envelope
 	if strength<=0.:return
 	# Keep the base forecast running underneath. Retain any existing precipitation.
 	w["background"]=w.id

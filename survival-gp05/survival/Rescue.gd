@@ -1,9 +1,17 @@
 extends RefCounted
 
 const TEAM=preload("res://survival/RescueTeam.gd")
+const CROSS=preload("res://Crossing.gd")
 const HOLD:=1.35
 const CONTACT_TIME:=5.6
+const DISPATCH:=240.
+const MAX_WAIT:=1500.
 var sim:Variant
+var aid:Variant
+var reported:=Vector3.INF
+var found_hub:=false
+var detour_delay:=0.
+var relay_left:=0.
 var stage:=""
 var eta:=0.
 var elapsed:=0.
@@ -29,8 +37,14 @@ var end_height:=0.
 
 func _init(owner_node:Node)->void:
 	sim=owner_node
+	aid=preload("res://survival/TrailAid.gd").new(sim)
 
 func reset()->void:
+	aid.reset()
+	reported=Vector3.INF
+	found_hub=false
+	detour_delay=0.
+	relay_left=0.
 	if is_instance_valid(team):team.queue_free()
 	if is_instance_valid(voice):voice.queue_free()
 	team=null
@@ -74,37 +88,122 @@ func speak(id:String,line:String,seconds:float,crew:=false)->void:
 	voice.volume_db=(-10. if id=="search" else -4.) if crew else -3.
 	voice.play()
 
+# Access costs in seconds include the climb to each remote evacuation point.
+# Use route position, never accumulated walking distance or straight-line shortcuts.
+func approach_time()->float:
+	var chapter:int=sim.chapter_id
+	var offset:=absf(sim.data_env.get("offset",0.))
+	var along:=clampf(sim.progress,0.,sim.DISTANCES[chapter]) if chapter<=3 else 0.
+	var path:float=.55*(sim.OFFSETS[chapter]+along) if chapter<=3 else 220.+.30*sim.scene.routes.remaining(true)
+	if chapter==2:
+		var p:Vector2=sim.scene.p2(sim.scene.player.position)
+		var gully:float=absf(along-sim.scene.field(sim.scene.LOOK).z)+sim.scene.LOOK.distance_to(CROSS.EXIT)
+		if CROSS.in_gully(p):
+			gully=p.distance_to(CROSS.EXIT)
+			offset=absf(CROSS.gully_frame(p).x)
+		path=minf(path,215.+.55*gully)
+	elif chapter==3:
+		for marker in sim.markers:
+			if marker.role=="evac" and marker.has("mark"):
+				path=minf(path,365.+.36*absf(along-marker.mark))
+	return path+minf(210.,maxf(0.,offset-2.)*5.)
+
+func estimate(wx:Dictionary,by_phone:bool)->float:
+	var s:Dictionary=sim.core.state
+	var route:=approach_time()
+	var height:=280.*smoothstep(1600.,3700.,float(s.altitude))
+	var exposure:=maxf(0.,float(wx.get("local_wind",wx.wind))-3.)*5.+float(wx.rain)*80.
+	exposure+=50.*(1.-smoothstep(10.,80.,float(wx.get("visibility",180.))))
+	var delay:float=exposure+(90. if s.night else 0.)
+	var time:=clampf(DISPATCH+route+height+delay,DISPATCH,MAX_WAIT)
+	if by_phone:return time
+	# The messenger first has to get off the mountain to report the location.
+	return clampf(time*1.75+45.+(90. if s.night else 0.),480.,2700.)
+
+func cancel_wait()->void:
+	accelerated=false
+
+func watch_focus()->void:
+	var window:Window=sim.get_window()
+	if not window.focus_exited.is_connected(cancel_wait):window.focus_exited.connect(cancel_wait)
+
 func request()->void:
 	if stage!="" or sim.trail.slide or sim.core.state.hp<=0.:return
+	if aid.phase=="offer" and aid.given:
+		aid.accept()
+		return
+	var reason:String=sim.radio.call_error()
+	if not reason.is_empty():
+		aid.waiting=true
+		accelerated=false
+		caption="呼叫失败 / "+reason
+		speech_left=4.
+		hold=-1.
+		sim.core._event("call_failed")
+		sim.repaint()
+		return
+	dispatch(true,false)
+
+func dispatch(connected:bool,helper:bool)->void:
+	if stage!="" or (not helper and (not connected or not sim.radio.can_call())):return
 	var s:Dictionary=sim.core.state
+	radio=connected
 	var wx:Dictionary=sim.weather_read()
-	radio=s.battery>=4.
-	var exposure:=float(wx.get("local_wind",wx.wind))*3.+float(wx.rain)*22.
-	var remote:=absf(sim.data_env.get("offset",0.))*1.6+float(sim.chapter_id-1)*12.
-	if s.elapsed-shout_time<12.:remote-=12.
-	eta=clampf(60.+exposure+remote+(0. if radio else 72.)+(24. if s.night else 0.),60.,240.)
+	eta=estimate(wx,connected)
+	relay_left=0. if connected else eta-estimate(wx,true)
+	reported=sim.scene.player.position
+	found_hub=aid.landmark()!=""
+	detour_delay=0.
+	var minimum:=DISPATCH if connected else 480.
+	var approach:=eta-relay_left
+	if found_hub:approach*=.85
 	if sim.core.inventory.has("whistle"):
-		eta=maxf(45.,eta*.72)
+		approach*=1.-sim.core.catalog.whistle.effects.rescue_boost
 		sim.core._event("rescue_whistle")
+	eta=maxf(minimum,relay_left+approach)
+	watch_focus()
 	stage="search"
 	elapsed=0.
 	hold=-1.
+	accelerated=false
+	aid.waiting=false
+	speech_left=0.
 	sim.core._event("rescue")
-	if radio:
+	if helper:
+		sim.core._event("hiker_call" if connected else "hiker_relay")
+	else:
 		var before:float=s.battery
 		sim.core.drain_phone(4.)
 		sim.phone_warning(before)
 		speak("radio","救援队  /  已收到求救",4.,true)
-	else:
-		speak("call","电量不足  /  已向沿途队伍喊话求救",3.8)
 	sim.repaint()
+
+func update_location()->void:
+	if reported==Vector3.INF or eta<=45.:return
+	var here:Vector3=sim.scene.player.position
+	var hub:String=aid.landmark()
+	if not found_hub and hub!="":
+		found_hub=true
+		reported=here
+		eta=maxf(45.,eta-detour_delay-minf(180.,(eta-relay_left)*.2))
+		detour_delay=0.
+		sim.core._event("rescue_landmark")
+		sim.hint("到达"+hub+" / 更容易被找到")
+	# Only the net distance matters. Repeated short trips do not restart the clock.
+	var delta:=maxf(0.,here.distance_to(reported)-25.)
+	var penalty:=minf(180.,delta*1.8)
+	var cap:=MAX_WAIT if radio else 2700.
+	var change:=minf(cap-eta,penalty-detour_delay)
+	if detour_delay<=0. and change>0.:sim.hint("远离报信地点 / 搜寻时间增加")
+	eta=maxf(45.,eta+change)
+	detour_delay+=change
 
 func shout()->void:
 	if cooldown>0. or stage=="contact" or sim.trail.slide:return
 	cooldown=4.
 	if stage=="":
 		shout_time=sim.core.state.elapsed
-		speak("call","救命! 有人吗?     长按 R 发出求救",2.8)
+		speak("call","吹哨呼救 / 留意附近的脚步声" if sim.core.inventory.has("whistle") else "救命! 有人吗?     长按 R 联系救援",2.8)
 		sim.core._event("shout")
 	elif stage=="search" and eta<=45. and not responded:
 		responded=true
@@ -113,8 +212,11 @@ func shout()->void:
 		speak("reply","我在这里!     队员已确认方向",2.6)
 	else:speak("reply","我在这里!",2.2)
 
+func unstable_crawl()->bool:
+	return sim.core.state.down and (sim.trail.slide or not sim.scene.player.is_on_floor())
+
 func try_stand()->void:
-	if sim.busy() or stage=="contact":return
+	if unstable_crawl() or sim.busy() or stage=="contact":return
 	if sim.core.can_rise():
 		sim.core.state.down=false
 		sim.end_rest()
@@ -131,31 +233,45 @@ func input(e:InputEventKey)->bool:
 		if code==KEY_SPACE and e.pressed and elapsed>.65:sim.complete("failed")
 		return true
 	if sim.phase!="play" or not sim.overlay.is_empty():return false
+	if e.pressed and code in [KEY_E,KEY_1,KEY_2,KEY_3]:accelerated=false
 	if code==KEY_R:
 		if e.pressed:
-			if stage=="":hold=0.
+			accelerated=false
+			if aid.phase=="offer" and aid.given:aid.accept()
+			elif stage=="":hold=0.
 			else:shout()
 		elif hold>=0.:
 			hold=-1.
 			shout()
 	elif code==KEY_SPACE and sim.core.state.down:
 		if e.pressed:try_stand()
-	elif code==KEY_X and stage=="search":
-		if e.pressed and eta>18.:
-			accelerated=not accelerated
-			if accelerated and not safe_to_wait():
-				accelerated=false
-				sim.hint("体况不稳, 暂不能快进")
+	elif code==KEY_X and stage in ["","search"] and not sim.core.touring:
+		if e.pressed:
+			watch_focus()
+			if stage=="" and safe_to_wait():aid.waiting=true
+		accelerated=e.pressed and (stage=="" or eta>18.) and safe_to_wait()
+		if e.pressed and not accelerated:sim.hint("请先停稳并照顾体况, 暂不能快进")
 	else:return false
 	return true
 
 func safe_to_wait()->bool:
 	var s:Dictionary=sim.core.state
-	return s.hp>18. and s.temperature>=35. and minf(s.energy,s.hydration)>5. and not sim.busy()
+	return not unstable_crawl() and aid.phase=="" and not sim.bike.attached() and not sim.radio.raised and hold<0. and s.hp>18. and s.temperature>=35. and minf(s.energy,s.hydration)>5. and sim.queued_item.is_empty() and not sim.busy()
 
 func wait_step(dt:float)->void:
+	if stage=="":
+		aid.tick(dt,sim.core.state.elapsed-shout_time<12.)
+		if accelerated and not safe_to_wait():accelerated=false
+		return
 	if stage!="search":return
+	update_location()
 	eta=maxf(0.,eta-dt)
+	if relay_left>0.:
+		relay_left=maxf(0.,relay_left-dt)
+		if relay_left<=0.:
+			accelerated=false
+			sim.hint("驴友已传达位置 / 救援队出发了")
+			sim.core._event("hiker_reported")
 	if accelerated and (eta<=18. or not safe_to_wait()):accelerated=false
 
 func frame(dt:float,moving:bool)->void:
@@ -169,8 +285,11 @@ func frame(dt:float,moving:bool)->void:
 		if hold>=HOLD:
 			hold=-1.
 			request()
-	if accelerated and (moving or not safe_to_wait()):accelerated=false
+	aid.frame(dt)
+	if moving and aid.phase=="" and speech_left<=0.:aid.waiting=false
+	if accelerated and (moving or (stage=="search" and eta<=18.) or not safe_to_wait()):accelerated=false
 	prone=move_toward(prone,float(s.down),dt*1.65)
+	if unstable_crawl():return
 	if stage=="search":
 		elapsed+=dt
 		if eta<=45. and not called and elapsed>3.8:
@@ -301,17 +420,18 @@ func draw(f:Variant)->void:
 		f.rect(-f.pad.x,-f.pad.y,1600.+f.pad.x*2.,900.+f.pad.y*2.,Color(.28,.045,.02,incident*.093))
 	if stage=="contact" and elapsed>4.65:
 		f.rect(-f.pad.x,-f.pad.y,1600.+f.pad.x*2.,900.+f.pad.y*2.,Color(.02,.055,.07,smoothstep(4.65,CONTACT_TIME,elapsed)))
-	if s.down or stage!="" or hold>0. or speech_left>0.:
+	if unstable_crawl():return
+	if s.down or stage!="" or hold>0. or speech_left>0. or aid.waiting or aid.text!="" or accelerated:
 		var top:="无法承重    WASD  爬行    Tab  护理    停下休息" if s.down else ""
 		var actions:="轻按 R  喊话     长按 R  求救"
 		var tone:Color=f.AMBER
 		if stage=="search":
-			top="救援队正在搜索" if radio else "沿途队伍正在搜寻"
-			if sim.trail.season==0:top+="   /   预计 %d 秒"%ceili(eta)
-			elif sim.trail.season==1:top+="   /   "+("即将抵达" if eta<45. else "仍需等待")
+			top="驴友正在下山报信" if relay_left>0. else "救援队正在搜索"
+			if sim.trail.season==0:top+="   /   "+("约 %d 分钟"%ceili(eta/60.) if eta>60. else "预计 %d 秒"%ceili(eta))
+			elif sim.trail.season==1:top+="   /   "+("即将抵达" if eta<=45. else "仍需等待")
 			actions="R  回应" if called else "R  喊话"
-			if eta>18.:actions+="     X  "+("恢复正常速度" if accelerated else "快进等待")
-			if accelerated:top+="    x8"
+			if eta>18.:actions+="     "+("松开 X 停止快进" if accelerated else "按住 X 快进")
+			if accelerated:top+="   /   8 倍快进, 食水消耗中"
 			tone=f.MINT
 		elif stage=="approach":
 			top="搜救员   /   "+team.bearing()
@@ -323,14 +443,26 @@ func draw(f:Variant)->void:
 			tone=f.MINT
 		elif s.down and sim.core.can_rise():
 			top="WASD  爬行    Space  撑起身体"
+		if stage=="":
+			if aid.waiting and not s.down:top="尚未联系上救援 / 主路和棚屋更容易遇到驴友"
+			if s.down or aid.waiting:actions="R 喊话    长按 R 拨号    按住 X 等驴友"
+			if accelerated:
+				top="等待驴友 / 8 倍快进, 食水消耗中"
+				actions="松开 X 停止等待"
+		if aid.text!="":
+			top=aid.text
+			actions="R 请驴友求援并撤离 / 走开继续自救" if aid.phase=="offer" and aid.given else "路过的驴友"
 		if hold>0.:
 			top="持续按住 R 确认救援撤离"
 		if s.down and stage in ["search","approach"]:actions+="     WASD  爬行"
-		if speech_left>0.:
-			f.label(800,635,caption,20,f.IV,1,true,true)
+		# Leave the lower interaction, consumption and balance prompts clear.
+		var y:=586. if stage in ["search","approach"] or s.down else 680.
+		if aid.text!="":y=160.
+		if speech_left>0. and aid.text=="":
+			f.label(800,y-39.,caption,20,f.IV,1,true,true)
 		if top!="":
-			f.rect(579,680,442,74,Color("0b171de0"),6)
-			f.rect(579,680,3,74,tone)
-			f.label(800,703,top,19,tone,1,true)
-			f.label(800,732,actions,16,f.IV,1)
-			if hold>0.:f.rect(579,751,442.*clampf(hold/HOLD,0.,1.),3.,tone)
+			f.rect(540,y,520,74,Color("0b171de0"),6)
+			f.rect(540,y,3,74,tone)
+			f.label(800,y+23.,top,19,tone,1,true)
+			f.label(800,y+52.,actions,16,f.IV,1)
+			if hold>0.:f.rect(540,y+71.,520.*clampf(hold/HOLD,0.,1.),3.,tone)

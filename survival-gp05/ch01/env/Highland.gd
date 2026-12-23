@@ -21,6 +21,7 @@ var drift := 0.
 var lines: Array[Vector2]=[]
 var mask := PackedByteArray()
 var cover_mat := ShaderMaterial.new()
+var woodland_materials:Array[ShaderMaterial]=[cover_mat]
 
 func stamp(a:Vector2,b:Vector2)->void:
 	var delta:=b-a
@@ -72,8 +73,45 @@ func surface(stage)->ShaderMaterial:
 	terrain.set_shader_parameter("range_color",preload("res://surfaces/rocky_terrain_02_Diffuse.jpg"))
 	return terrain
 
+# Ground contact follows actual planted trunks and stone footprints, even
+# in overcast weather. Rasterize into the same quarter-metre grid as the path.
+var shade_map:Image
+var stamps:Dictionary={}
+func contact(id:String,items:Array)->void:
+	if DisplayServer.get_name()=="headless":return
+	var tree:=id.begins_with("tree") or id.begins_with("far")
+	var stone:=id.begins_with("slab")
+	if not tree and not stone and id!="bramble":return
+	if shade_map==null:
+		shade_map=Image.create_empty(MASK_W,MASK_H,false,Image.FORMAT_RGBA8)
+		shade_map.fill(Color.BLACK)
+	for t:Transform3D in items:
+		var p:=Vector2(t.origin.x,t.origin.z)
+		var cell:=Vector2i(((p-ORIGIN)*MASK_SCALE).floor())
+		var span:float=t.basis.x.length()*(3.1 if tree else (1.24 if stone else .74))
+		var r:=clampi(ceili(span*MASK_SCALE),2,22)
+		if not stamps.has(r):
+			var img:=Image.create_empty(2*r+1,2*r+1,false,Image.FORMAT_RGBA8)
+			for j in range(-r,r+1):
+				for i in range(-r,r+1):
+					var d2:=float(i*i+j*j)/(r*r)
+					var opacity:=.62*exp(-21.*d2)+.38*exp(-3.6*d2)
+					img.set_pixel(i+r,j+r,Color(1.,1.,1.,opacity))
+			stamps[r]=img
+		shade_map.blend_rect(stamps[r],Rect2i(0,0,2*r+1,2*r+1),cell-Vector2i(r,r))
+
+func finish_contact()->void:
+	if shade_map==null:return
+	shade_map.convert(Image.FORMAT_R8)
+	shade_map.generate_mipmaps()
+	terrain.set_shader_parameter("forest_shade",ImageTexture.create_from_image(shade_map))
+	shade_map=null
+	stamps.clear()
+
 func build(stage)->void:
 	name="UpperForest"
+	if DisplayServer.get_name()!="headless" or "--full" in OS.get_cmdline_user_args():
+		preload("res://ch01/env/WoodedHills.gd").new().build(stage,field_tex)
 	world=stage.world
 	sun=stage.sun
 	player=stage.player
@@ -104,6 +142,7 @@ func build(stage)->void:
 	sun.shadow_bias=.045
 	sun.shadow_normal_bias=1.45
 	sun.directional_shadow_blend_splits=true
+	preload("res://surfaces/Daylight.gd").configure(world,sun)
 	add_child(sun)
 	rain_mat.shader=preload("res://ch03/env/rain.gdshader")
 	var drop:=QuadMesh.new()
@@ -128,7 +167,6 @@ func build(stage)->void:
 	cover_mat.set_shader_parameter("season_tint",float(Scenario.trail.season-1))
 	preload("res://ch01/env/Understory.gd").new().scatter(stage,self)
 	mask.clear()
-	flow(0.,-1.)
 
 func pick(index:int)->void:
 	mode=clampi(index,0,3)
@@ -138,14 +176,17 @@ func pick(index:int)->void:
 func flow(dt:float,timer:float)->void:
 	phase+=dt
 	var pocket:=0. if timer<0. or timer>26. else sin(timer/26.*PI)
-	var mist:=1. if mode==2 else .32*pocket
-	var rain:=1. if mode==3 else 0.
+	var sky:=Scenario.atmosphere
+	var fog:=float(sky.get("fog",float(mode==2)))
+	var mist:=lerpf(.32*pocket,1.,fog)
+	var rain:=float(sky.get("rain",float(mode==3)))
+	var cover:=float(sky.get("low_clouds",[.12,.84,.77,1.][mode]))
 	var high:=smoothstep(66.,106.,player.position.y)
-	var density:=clampf([.12,.84,.77,1.][mode]+high*.10+mist*.19,0.,1.)
-	var handoff:=1.-smoothstep(12.,40.,Vector2(player.position.x,player.position.z).distance_to(Vector2(273,-94)))
-	density=lerpf(density,[.12,.84,.77,1.][mode],handoff)
+	var density:=clampf(cover+high*.10+mist*.19,0.,1.)
+	var handoff:=1.-smoothstep(12.,40.,preload("res://Crossing.gd").forest_edge(Vector2(player.position.x,player.position.z)))
+	density=lerpf(density,cover,handoff)
 	# After-rain wetness is carried across F2/F3, no automatic thunderstorm.
-	wet=move_toward(wet,1. if mode==3 else .13,dt*.033)
+	wet=preload("res://surfaces/Daylight.gd").surface_wetness(wet,rain,density,dt)
 	var gust:=(.44+.31*density+.31*rain+.13*mist)*(1.+.24*sin(phase*1.5)+.11*sin(phase*3.8))
 	drift+=dt*gust*3.1
 	var state:=Vector4(density,wet,gust,drift)
@@ -155,11 +196,11 @@ func flow(dt:float,timer:float)->void:
 		material.set_shader_parameter("weather_state",state)
 		material.set_shader_parameter("bank",mist)
 	spray.position=player.position+Vector3.UP*1.65
-	spray.visible=rain>.01
+	spray.visible=rain>.001
 	if spray.visible:
 		rain_mat.set_shader_parameter("weather_state",state)
 		rain_mat.set_shader_parameter("rainfall",rain)
-		rain_mat.set_shader_parameter("snowfall",1. if Scenario.enabled() and Scenario.weather_read().id=="snow" else 0.)
+		rain_mat.set_shader_parameter("snowfall",sky.get("snowfall",0.))
 	# The valley fork is ~89 m from the lookout. Preserve its contrast until
 	# the player moves past D and triggers the chapter's one-off 26 s mist.
 	world.fog_sky_affect=.045+.76*mist+.29*rain
@@ -172,3 +213,9 @@ func flow(dt:float,timer:float)->void:
 	world.fog_density=lerpf(world.fog_density,.0031+.0007*density+.020*mist+.0029*rain,handoff)
 	sun.light_energy=lerpf(sun.light_energy,1.48-.90*density-.16*rain,handoff)
 	world.ambient_light_energy+=.06*handoff*high
+	# Keep the existing rain and whiteout curves, with cooler clear-air fill.
+	var daylight:float=1.-clampf(maxf(mist,rain),0.,1.)
+	world.fog_density+=.00083*daylight
+	sun.light_color=sun.light_color.lerp(Color("fff1db"),.43*daylight)
+	world.ambient_light_energy*=1.-.13*daylight
+	world.ambient_light_color=world.ambient_light_color.lerp(Color("a5bfce"),.48*daylight)

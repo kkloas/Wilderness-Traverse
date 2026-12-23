@@ -2,12 +2,13 @@ shader_type sky;
 uniform sampler2D field : repeat_enable, filter_linear_mipmap;
 uniform vec4 weather_state;
 uniform float bank;
+uniform float dusk;
 uniform sampler3D cloud_volume : repeat_enable,filter_linear;
 #include "res://surfaces/ridge_sky.gdshaderinc"
 void sky(){
     vec3 r=EYEDIR;
     float overcast=weather_state.x;
-    vec3 result=cloud_towers(ridge_sky(r),r,0.);
+    vec3 result=cloud_towers(ridge_sky(r),r,dusk);
     // High silhouettes are painted into the sky rather than playable terrain.
     // A circular angle domain prevents a horizon seam behind the player.
     if (r.y<.285) {
@@ -17,14 +18,20 @@ void sky(){
             vec2 cell=az*(.52+.10*k)+vec2(.29,.51)*k;
             vec4 broad=textureLod(field,cell,0.);
             vec4 fine=textureLod(field,cell*2.23+.28,0.);
-            float crest=.104-.088*k+(broad.a-.5)*.165+(broad.b-.5)*.078+(fine.b-.5)*.032+(fine.g-.5)*.009;
-            vec3 color=mix(vec3(.31,.402,.527),vec3(.072,.113,.164),.47*k);
+            // An offset valley and a low, wooded spur overlap the far divide.
+            float lean=dot(az,vec2(.87,.49))*(k-1.);
+            float pass=1.-smoothstep(.06,.49,length(az-vec2(.44,-.898)));
+            float crest=.039*lean-.062*pass*(.21+.39*k)
+                       +(broad.a-.5)*.16+(broad.b-.5)*.071+(fine.b-.5)*(.016+.01*k)+(fine.g-.5)*.009;
+            crest=ridge_elevation(215.-66.*k+61.*tanh(15.*crest),1460.-315.*k);
+            vec3 color=mix(vec3(.359,.469,.591),vec3(.056,.104,.126),.46*k);
             vec4 ridge=textureLod(field,cell+vec2((crest-r.y)*.49,(crest-r.y)*.19),0.);
             color*=.69+.21*ridge.a+.23*ridge.b+.09*ridge.g;
             color=mix(color,vec3(.46,.54,.61),smoothstep(.02,.28,crest-r.y)*(.36-.08*k));
             float mask=smoothstep(-.0012,.0012,crest-r.y);
             color=mix(color,color*.46+.09,overcast*.74);
-            result=mix(result,color,mask);
+            float vapor=smoothstep(.37,.73,ridge.a+.34*(broad.a-.5))*smoothstep(.22,.73,overcast);
+            result=mix(result,color,mask*(1.-vapor*(.69-.21*k)));
         }
     }
     COLOR=mix(result,vec3(.54,.62,.742),bank*.86);

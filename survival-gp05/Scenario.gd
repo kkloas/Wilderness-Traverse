@@ -9,13 +9,17 @@ const STOPS=[
 ]
 var core:Variant
 var rescue:=preload("res://survival/Rescue.gd").new(self)
+var discoveries:=preload("res://survival/Discoveries.gd").new(self)
+var radio:=preload("res://survival/Reception.gd").new(self)
 var trail:=preload("res://survival/Trail.gd").new(self)
+var unstuck:=preload("res://survival/Unstuck.gd").new(self)
 var scene:Node
 var ui:Variant
 var phase:="loading"
 var qa:=""
 var seed_value:=4817
 var fixed_seed:=false
+var weather_seed:Variant=null
 var character:="balanced"
 var overlay:=""
 var using_light:=false
@@ -24,6 +28,8 @@ var bag_timer:=0.
 var mark_time:=0.
 var data_env:Dictionary={}
 var reading:Dictionary={}
+var atmosphere:Dictionary={}
+var cloud_target:=Vector2.ZERO
 var progress:=0.
 var qaa:=false
 var rest_until:=0.
@@ -64,9 +70,11 @@ var landmark_name:=""
 var landmark_alpha:=0.
 var landmark_timer:=0.
 var active_landmark_id:=""
+var sights:Array=[]
 var lookback_dwell:=0.
 var lookback_done:=false
 var r1_notified:=false
+var intro_call:Variant=preload("res://survival/IntroCall.gd").new(self)
 var breath_player:AudioStreamPlayer
 var pulse_player:AudioStreamPlayer
 var pole_stone_player:AudioStreamPlayer
@@ -91,7 +99,11 @@ var music:Variant
 var trail_cues:={}
 var queued_item:=""
 var use_at:=0.
-const CHAPTER_NAMES=["","入山","林线","天脊","迷脊","冰斗"]
+const CHAPTER_NAMES=["","入山","林线","天脊","迷脊","冰斗","归谷"]
+# Centreline lengths from ch06/lines.json, including the shared summit courtyard.
+const DESCENT:=1100.
+const DETOUR:=150.
+const CROSSING_BUDGET:=1100
 const DISTANCES=[0.,719.,781.,920.]
 const OFFSETS=[0.,0.,719.,1500.]
 
@@ -115,6 +127,10 @@ func _ready()->void:
 	qaa=not qa.is_empty()
 	five=qa=="through" and "--five" in OS.get_cmdline_user_args()
 	if enabled():core=CORE.new()
+	if enabled() and (OS.has_feature("android") or "--touch-test" in OS.get_cmdline_user_args()):
+		var handheld:=preload("res://mobile/Handheld.gd").new()
+		handheld.name="Handheld"
+		add_child(handheld)
 	if enabled() and not qaa:
 		audio_mix=preload("res://sound/AudioMix.gd").new()
 		audio_mix.sim=self
@@ -128,23 +144,27 @@ func enabled()->bool:
 		if a=="--explore" or a=="--walk" or a=="--fork" or a.begins_with("--campaign-") or a.begins_with("--chapter="):return false
 	return true
 
-func bind_world(stage:Node)->void:
+func bind_world(stage:Node,returning:=false,ridge_snow:Dictionary={},handoff:=false)->void:
 	if not enabled():return
 	var arrived:=phase in ["play","transfer"]
-	pace_control.reset()
+	if not handoff:
+		pace_control.reset()
+		stride_len=1.60;walk_dir=Vector3.FORWARD;trail_cycle=0.
 	phone_lift=0.
 	if arrived:end_rest()
 	scene=stage
 	chapter_id=int(get_node("/root/Campaign").chapter)
+	sights=scene.SIGHTS if chapter_id<3 else []
 	progress=0.;markers.clear();costume_hash=0;data_env={};rest_until=0.;tent_until=0.
 	active_landmark_id="";landmark_timer=0.;landmark_alpha=0.;landmark_name=""
-	previous_pos=stage.player.position;stride_len=1.60;walk_dir=Vector3.FORWARD
-	mark_time=0.;trail_cycle=0.;queued_item="";use_at=0.
+	previous_pos=stage.player.position
+	mark_time=0.;queued_item="";use_at=0.
 	if not arrived:
 		trail_cues.clear()
 		full_route=chapter_id==1
 		phase="prep"
-		preset("heavy" if qa=="fork" else "light")
+		var test_pack:=qa=="through" and "--heavy" in OS.get_cmdline_user_args()
+		preset("heavy" if qa=="fork" or test_pack else "light")
 		get_tree().paused=true
 		Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
 	stage.prompt.hide()
@@ -161,7 +181,7 @@ func bind_world(stage:Node)->void:
 	if not qaa and not is_instance_valid(breath_player):
 		_setup_bio_audio()
 	if not qaa and is_instance_valid(audio_mix):
-		audio_mix.stop_all()
+		if not handoff:audio_mix.stop_all()
 		audio_mix.bind_scene(stage,chapter_id)
 	if ResourceLoader.exists("res://characters/Hiker.tscn") and not qaa:
 		body_model=load("res://characters/Hiker.tscn").instantiate()
@@ -172,31 +192,40 @@ func bind_world(stage:Node)->void:
 		hands=preload("res://characters/TrailHands.gd").new()
 		hands.terrain=stage
 		stage.camera.add_child(hands)
+	trail.enter(not arrived)
+	unstuck.enter()
+	radio.enter()
+	discoveries.enter()
+	intro_call.reset()
 	if chapter_id>=3:
 		if chapter_id==3:create_world_markers()
-		else:
+		elif chapter_id<6:
 			markers.append({"id":"station","label":"闻公旧站撤离","role":"evac","at":scene.at(scene.routes.nodes.station),"radius":5.})
 			markers.append({"id":"inlet","label":"湖岸取水点","role":"water","at":scene.at(scene.routes.nodes.inlet),"radius":3.5})
 		scene.snowpack=preload("res://ch03/env/Snowpack.gd").new()
 		scene.add_child(scene.snowpack)
-		scene.snowpack.setup(scene,core)
+		scene.snowpack.setup(scene,core,ridge_snow)
 	elif chapter_id==1:
 		markers.append({"id":"forest_hut","role":"camp","at":scene.at(Vector2(264,-83)),"radius":7.})
 	else:
-		markers.append({"id":"last_tree","role":"shelter","at":scene.at(Vector2(419,-350)),"radius":6.})
+		markers.append({"id":"last_tree","role":"shelter","at":scene.at(scene.TREE),"radius":6.})
 	if not arrived:rescue.reset()
-	trail.enter(not arrived)
+	else:rescue.aid.clear()
 	if arrived:
 		bike.enter(self)
 		phase="play"
-		read_weather(0.,0.)
-		hint(["","沿林道上行, 找到旧营地","沿树岛上行, 穿过双裂岩门","沿脊线前进, 抵达导向架","越过飞航梁, 从上缺口或下缺口进入冰斗","前往回望台, 或从湖前石槛转向闻公旧站"][chapter_id])
+		if returning:
+			var p:Vector2=stage.p2(stage.player.position)
+			progress=stage.closest(p).x if chapter_id>=3 else stage.field(p).z
+		read_weather(progress,0.)
+		if returning:hint("原路折返 / "+CHAPTER_NAMES[chapter_id])
+		else:hint(["","沿林道上行, 找到旧营地","沿树岛上行, 穿过双裂岩门","沿脊线前进, 抵达导向架","越过飞航梁, 从上缺口或下缺口进入冰斗","前往回望台, 或从湖前石槛转向闻公旧站","越过天方台, 沿北坡下至棠峪林口"][chapter_id])
 		core._event("chapter:"+str(chapter_id))
-		trail.introduction()
+		if not returning:trail.introduction()
 		ui.show_play()
 		repaint()
 		get_tree().paused=false
-		if not qaa:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
+		if not qaa and not has_node("Handheld"):Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 		print("PASSAGE chapter=",chapter_id," elapsed=",core.state.elapsed," weight=",core.weight()," energy=",core.state.energy)
 		return
 	if is_instance_valid(ui): ui.queue_free(); ui=null
@@ -309,15 +338,12 @@ func create_world_markers()->void:
 		var p:Vector2=scene.shift(int(item.mark),float(item.side))
 		item.at=scene.at(p)
 		markers.append(item)
+		if item.id=="leeward":
+			discoveries.cairn("leeward",p)
+			continue
 		var root:=Node3D.new()
 		scene.add_child(root)
 		root.position=item.at
-		if item.id=="leeward":
-			var cairn_mat:=StandardMaterial3D.new();cairn_mat.albedo_color=Color("6e716a");cairn_mat.roughness=.92
-			for tier in [[Vector3(.38,.18,.32),Vector3(0.,.09,0.)],[Vector3(.26,.14,.22),Vector3(.02,.24,-.01)],[Vector3(.15,.11,.14),Vector3(-.01,.36,.01)]]:
-				var st:=MeshInstance3D.new();var bx:=BoxMesh.new();bx.size=tier[0];bx.material=cairn_mat
-				st.mesh=bx;st.position=tier[1];root.add_child(st)
-			continue
 		var heading:Vector2=scene.tangent(int(item.mark))
 		preload("res://Crossing.gd").post(scene,p,item.label,atan2(-heading.x,-heading.y))
 		if item.id=="relic_camp":
@@ -333,23 +359,25 @@ func weather_read()->Dictionary:
 func view()->Dictionary:
 	var w:Dictionary=weather_read().duplicate()
 	w["label"]=w.get("alpine",WX.get(w.get("id",""),""))
+	w["air_temperature"]=core.air_temperature(w)
 	w["warning_label"]=w.get("alpine_warning",WX.get(w.get("warning",""),""))
+	var report_wx:Dictionary=radio.report(w) if phase=="play" and is_instance_valid(scene) else w
 	var local_hint:=nearby_text()
-	var urgent:=trail.slide or trail.falling>0. or trail.ledge
+	var urgent:=trail.slide or trail.falling>0. or trail.ledge or (bike.mode=="ride" and bike.winded)
 	var current:=chapter_id if phase in ["play","result","transfer"] else (1 if full_route else 3)
 	var travelled:float=core.state.distance+pending_m
 	var route_progress:=travelled
-	var total:=3870. if five else (2420. if full_route else 920.)
+	var total:=3870.+DESCENT if five else (2420. if full_route else 920.)
 	if current<=3:
 		route_progress=(OFFSETS[current] if full_route else 0.)+clampf(progress,0.,DISTANCES[current])
 		if current==3 and data_env.get("route_lee",false):
 			total+=45.*clampf((400.-progress)/160.,0.,1.)
 	elif is_instance_valid(scene):
-		total=travelled+scene.routes.remaining()
+		total=travelled+scene.routes.valley_remaining()
 	var nav_ok:bool=core.state.battery>0.
 	var digital:bool=nav_ok and navigation
 	var paper:bool=core.inventory.has("paper_map") and (paper_mode or not nav_ok)
-	return {"season":trail.season,"tilt":core.tilt,"effects":trail.effects,"catalog":core.catalog,"pole_count":core.pole_count,"inventory":core.inventory,"equipped":core.equipped,"budget":core.budget,"state":core.state,"forecast":core.forecast(),"character":character,"weight":core.weight(),"weather":w,"seed":seed_value,"hint":message if msg_t>0. and not urgent else local_hint,"warning":("天气转变  /  "+str(w.warning_label)) if digital and not str(w.warning_label).is_empty() else "脚下打滑, 减速或换路" if bike.mode!="ride" and float(core.state.risk)>55. else "体温正在下降, 找背风处或加衣" if float(core.state.temperature)<35.8 else "", "nav_ok":nav_ok,"paper_map":paper,"navigation":digital,"bike":bike.mode,"route_progress":route_progress,"five":five,"travelled":travelled,"route_length":total,"local_progress":maxf(progress,0.),"chapter":current,"chapter_name":CHAPTER_NAMES[current],"full_route":full_route,"route_lee":data_env.get("route_lee",null),"overlay":overlay,"shelter":bool(data_env.get("shelter",false)),"light":using_light,"resting":rest_until>0.,"landmark":landmark_name,"landmark_alpha":landmark_alpha,"hide_progress":opt_hide_progress,"opt_bob":opt_bob,"opt_audio_pulse":opt_audio_pulse}
+	return {"touring":core.touring,"season":trail.season,"tilt":core.tilt,"effects":trail.effects,"catalog":core.catalog,"pole_count":core.pole_count,"inventory":core.inventory,"equipped":core.equipped,"budget":core.budget,"state":core.state,"forecast":core.forecast(),"character":character,"weight":core.weight(),"weather":w,"phone_weather":report_wx,"seed":seed_value,"hint":message if msg_t>0. and not urgent else local_hint,"warning":("天气转变  /  "+str(w.warning_label)) if digital and not str(report_wx.warning_label).is_empty() else "脚下打滑, 减速或换路" if bike.mode!="ride" and float(core.state.risk)>55. else "体温正在下降, 找背风处或加衣" if float(core.state.temperature)<35.8 else "", "nav_ok":nav_ok,"paper_map":paper,"navigation":digital,"bike":bike.mode,"route_progress":route_progress,"five":five,"travelled":travelled,"route_length":total,"local_progress":maxf(progress,0.),"chapter":current,"chapter_name":CHAPTER_NAMES[current],"full_route":full_route,"route_lee":data_env.get("route_lee",null),"overlay":overlay,"shelter":bool(data_env.get("shelter",false)),"light":using_light,"resting":rest_until>0.,"landmark":landmark_name,"landmark_alpha":landmark_alpha,"hide_progress":opt_hide_progress,"opt_bob":opt_bob,"opt_audio_pulse":opt_audio_pulse}
 
 func repaint()->void:
 	if is_instance_valid(ui):ui.refresh(view())
@@ -362,15 +390,28 @@ func repaint()->void:
 func preset(id:String)->void:
 	if phase!="prep":return
 	core.begin(seed_value,character,weather_override)
+	if five and id!="tour":core.budget=CROSSING_BUDGET
 	core.set_route(full_route,weather_override)
-	core.choose_season(trail.season,weather_override)
+	core.choose_season(trail.season,weather_override,weather_seed)
+	if id=="tour":
+		core.touring=true
+		core.state.ride_distance=0.
+		var kit:=["bike","shell","gloves","headlamp","pocket_camera"]
+		if trail.season>=1:kit.append("fleece")
+		if trail.season==2:kit.append_array(["down","beanie"])
+		for item in kit:
+			core.inventory[item]=1
+			if core.catalog[item].category in CORE.WEAR_SLOTS:core.equip(item)
+		return
 	var list:Array=["shell","fleece","bar","bar","water","water","paper_map","headlamp","blanket","first_aid"]
 	if id=="heavy":list=["shell","fleece","tent","sleeping_bag","water","water","biscuit","biscuit","headlamp","paper_map"]
 	elif id=="shenmiyuan":list=["shell","fleece","paper_map","whistle","blanket","water_filter","warmer","warmer","zhacai","zhacai","biscuit","biscuit","fengyoujing","cold_med","water","water"]
 	elif id=="shanxi":list=["fake_shell","sunglasses","buff_gaiter","cut_toothbrush","pocket_camera","camp_chair","cherry_tomatoes","cherry_tomatoes","cola","cola","instant_coffee","instant_coffee","hotpot","cheap_power_bank"]
 	elif id=="budget200":list=["disposable_poncho","disposable_poncho","folding_umbrella","water","water","instant_noodles","instant_noodles","toothpaste","latiao"]
 	elif id=="mengshe":list=["bike","shell","gloves","redbull","redbull","laoganma","watermelon","biscuit","biscuit","water","water","baiyao_spray","whistle"]
-	if five and id in ["light","heavy"]:list.append_array(["water","biscuit"])
+	if five and id in ["light","heavy"]:
+		list.append_array(["water","biscuit"]) # Ridge and cirque
+		list.append_array(["water","water","water","biscuit","biscuit"]) # North slope
 	if id=="empty":list=[]
 	for item:String in list:core.buy(item)
 
@@ -390,7 +431,7 @@ func command(action:String,payload:Dictionary)->void:
 				trail.rescue_pending=true
 		"toggle_effects":trail.effects=not trail.effects
 		"navigation":
-			if overlay=="map" and core.state.battery>0. and not paper_mode:
+			if overlay in ["map","bag"] and core.state.battery>0. and (overlay=="bag" or not paper_mode):
 				navigation=not navigation
 		"source":
 			if core.inventory.has("paper_map"):
@@ -399,16 +440,25 @@ func command(action:String,payload:Dictionary)->void:
 				elif overlay=="map":
 					wake_phone()
 					if core.state.battery<=0.:paper_mode=true
-		"full","quick","five":
+		"full","quick","five","tour":
 			if phase!="title":return
-			five=action=="five"
+			# Commit the forecast before the briefing. Changing packs must not reroll it.
+			if not fixed_seed and not qaa and weather_override=="" and shot_dir=="" and r1_shots_dir=="" and item_shots_dir=="":
+				weather_seed=RandomNumberGenerator.new().randi()
+			# full and quick remain available to the original chapter test scripts.
+			five=action in ["five","tour"]
 			full_route=action!="quick"
 			phase="prep"
+			if action=="tour":
+				preset("tour")
+				navigation=true
+				command("start",{})
+				return
 			preset("light")
 			front("brief")
 		"title","brief","prep","check":
 			if phase in ["title","brief","prep","check"]:front(action)
-		"exit":get_tree().quit()
+		"exit":get_node("/root/Campaign").request_exit()
 		"character":
 			if phase=="prep" and core.profiles.has(id):
 				character=id
@@ -428,16 +478,23 @@ func command(action:String,payload:Dictionary)->void:
 		"drop":
 			if phase=="play" and id!="bike" and not busy() and core.discard(id):
 				if id=="paper_map":paper_mode=false
+				if chapter_id==2 and id!="toothpaste" and id in ui.screen.GROUPS[4]:
+					var herd:Variant=scene.get_node_or_null("TakinHerd")
+					if herd!=null:herd.register_food(scene.player.position,id)
 				hint("已丢弃, 不会自动返还")
 				if id=="headlamp":using_light=false;light.hide()
 				if id in CORE.BEDDING:trail.bedding()
 				if id=="tent" and tent_until>0.:end_rest()
 		"start":
 			if phase not in ["prep","check"]:return
+			core.initial_load=core.weight()
+			radio.last_weather.clear()
 			if phase=="check" and Input.is_physical_key_pressed(KEY_R):rescue.drill=1.35
-			# Vary only unscripted high-altitude squalls. Keep terrain and authored fronts reproducible.
-			if not fixed_seed and not qaa and weather_override=="" and shot_dir=="" and r1_shots_dir=="" and item_shots_dir=="":
-				core.mountain.configure(Time.get_ticks_usec(),core.season)
+			if weather_seed!=null:
+				# Roll supplies once per outing. Scripted runs keep the seed from Core.begin.
+				var args:=OS.get_cmdline_args()
+				if DisplayServer.get_name()!="headless" and "--script" not in args and "-s" not in args:
+					core.loot_seed=int(Time.get_unix_time_from_system()*1000000.)
 			if is_instance_valid(intro_camera):
 				scene.camera.make_current()
 				intro_camera.queue_free()
@@ -450,21 +507,25 @@ func command(action:String,payload:Dictionary)->void:
 			phase="play"
 			bike.enter(self)
 			get_tree().paused=false
-			if not qaa and r1_shots_dir.is_empty() and item_shots_dir.is_empty():Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
+			if not qaa and r1_shots_dir.is_empty() and item_shots_dir.is_empty() and not has_node("Handheld"):Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 			overlay="";read_weather(0.,0.)
 			if is_instance_valid(ui):ui.show_play()
 			hint("B 上车 / E 推车 / V 扛车" if bike.nearby(self) else ("沿林道上行, 找到旧营地    /    M 路线" if chapter_id==1 else "穿过岩门, 抵达导向架"))
+			if core.touring:bike.switch_mode(self,KEY_B)
 			if core.inventory.has("cut_toothbrush") and (core.inventory.has("bike") or core.weight()>14.0 or core.inventory.has("camp_chair") or core.inventory.has("watermelon")):
 				hint("牙刷锯了 3.5 克，包和车却沉得要命")
 				core._event("ul_irony")
 			trail.introduction()
-			print("SURVIVAL START seed=",seed_value," character=",character," kg=",core.weight()," forecast=",core.forecast())
+			intro_call.start()
+			print("SURVIVAL START seed=",seed_value," weather_seed=",core.state.get("weather_seed",seed_value)," character=",character," kg=",core.weight()," forecast=",core.forecast())
 		"restart":
 			if phase!="loading":
+				intro_call.reset()
 				if is_instance_valid(music):music.end_trip()
 				if is_instance_valid(ui):ui.queue_free();ui=null
 				phase="loading";costume_hash=0;overlay="";message="";msg_t=0.;reading={};data_env={};rest_until=0.;tent_until=0.;sim_acc=0.;pending_m=0.;progress=0.;using_light=false;sprint_needs_release=false;sim_displaced_m=0.;sim_push_t=0.;last_move_mode="idle";landmark_name="";landmark_alpha=0.;landmark_timer=0.;active_landmark_id="";lookback_dwell=0.;lookback_done=false;r1_notified=false;breath_cd=0.;pulse_cd=0.
-				character="balanced";seed_value+=1;five=false
+				character="balanced";weather_seed=null;five=false
+				if not fixed_seed:seed_value+=1
 				get_tree().paused=false
 				navigation=false;paper_mode=false;queued_item="";mark_time=0.
 				bike=preload("res://survival/Bicycle.gd").new()
@@ -480,11 +541,18 @@ func command(action:String,payload:Dictionary)->void:
 		"tent":rest(true)
 		"evac":interact()
 		"resume":set_overlay("",false)
+		"unstuck":
+			if phase=="play" and overlay=="pause":
+				ui.set_overlay("pause")
+				unstuck.requested=true
 	repaint()
 
 func wake_phone()->void:
 	if core.state.battery<=0.:return
 	var before:float=core.state.battery
+	if core.freeze_phone():
+		phone_warning(before)
+		return
 	# Reading pauses the simulation. Bill one wake-up, not time spent reading.
 	core.drain_phone(.65)
 	phone_warning(before)
@@ -492,15 +560,15 @@ func wake_phone()->void:
 func phone_warning(before:float)->void:
 	if core.state.battery<=0.:
 		navigation=false
-		if before>0.:hint("手机已关机 / Tab 充电或使用纸图")
+		if before>0.:hint("手机冻关机 / 用暖宝宝或在帐篷, 棚屋内休整" if core.state.phone_frozen else "手机已关机 / Tab 充电或使用纸图")
 	elif before>15. and core.state.battery<=15.:hint("手机电量不足 15% / M 可关闭持续导航")
 
 func map_available()->bool:
-	if bike.mode=="ride" and bike.speed>.1:
+	if not core.touring and bike.mode=="ride" and bike.speed>.1:
 		hint("按住 S 停稳后再看地图")
 	elif busy():hint("请先完成手上的动作")
 	elif core.state.battery<=0. and not core.inventory.has("paper_map"):
-		hint("手机已关机 / 未带纸图, Tab 查看充电宝")
+		hint("低温保护 / 暖宝宝, 帐篷或棚屋回温" if core.state.phone_frozen else "手机已关机 / 未带纸图, Tab 查看充电宝")
 	else:return true
 	repaint()
 	return false
@@ -509,6 +577,12 @@ func set_overlay(name:String,opened:bool)->void:
 	overlay=name if opened else ""
 	pace_control.reset()
 	if bike.mode=="ride":bike.reset_controls()
+	if opened:
+		unstuck.hold=-1.
+		discoveries.close()
+		radio.raised=false
+		radio.lift=0.
+		radio.stable=0.
 	if overlay=="map":
 		if core.state.battery<=0. and core.inventory.has("paper_map"):paper_mode=true
 		if not paper_mode:wake_phone()
@@ -520,12 +594,17 @@ func set_overlay(name:String,opened:bool)->void:
 	get_tree().paused=overlay in ["pause","bag","map","profile"]
 	if overlay!="map" and is_instance_valid(ui):ui.screen.modulate.a=1.
 	if overlay!="" and overlay!="map":phone_lift=0.
-	Input.mouse_mode=Input.MOUSE_MODE_VISIBLE if get_tree().paused else Input.MOUSE_MODE_CAPTURED
+	Input.mouse_mode=Input.MOUSE_MODE_VISIBLE if get_tree().paused or has_node("Handheld") else Input.MOUSE_MODE_CAPTURED
 
 func key(e:InputEvent)->bool:
 	if phase!="play" or qaa or not (e is InputEventKey) or not e.pressed or e.echo:return false
+	if trail.climb.active and e.keycode in [KEY_B,KEY_V,KEY_E,KEY_T,KEY_C]:return true
 	var name:=""
 	match e.keycode:
+		KEY_BACKSPACE:
+			if overlay.is_empty():
+				unstuck.hold=0.
+				hint("按住 Backspace 1.2 秒回到山路" if core.touring else "按住 Backspace 1.2 秒挤出障碍, 会擦伤手臂")
 		KEY_P,KEY_N:
 			if overlay in ["","pause"] and is_instance_valid(music):
 				if e.keycode==KEY_P:music.toggle()
@@ -537,12 +616,25 @@ func key(e:InputEvent)->bool:
 				if overlay=="":hint("随身听音量  %d%%  (%s)"%[roundi(music.level*100.),"静音" if music.muted else "开启"])
 		KEY_B,KEY_V:
 			if overlay.is_empty():bike.switch_mode(self,e.keycode)
+		KEY_U:
+			if overlay.is_empty():
+				if core.state.phone_frozen:hint("手机已冻关机, 先在帐篷或棚屋内休整")
+				elif core.state.battery<=0.:hint("手机没电了, Tab 查看充电宝")
+				elif bike.attached():hint("先按 E 停放自行车")
+		KEY_SPACE:
+			if overlay.is_empty() and bike.mode=="ride":bike.hop.start(self)
+			elif overlay.is_empty() and bike.attached():hint("需要腾出双手, 按 E 停放自行车")
 		KEY_G:
 			if overlay.is_empty():cycle_poles()
 		KEY_E:
 			if overlay.is_empty():
-				if bike.attached() or (bike.nearby(self) and here().is_empty()):bike.switch_mode(self,KEY_E)
+				if intro_call.state==intro_call.State.RINGING:intro_call.answer()
+				elif bike.attached() or _push_bike_here():bike.switch_mode(self,KEY_E)
 				else:interact()
+		KEY_X:
+			if overlay.is_empty() and intro_call.state in [intro_call.State.RINGING,intro_call.State.ACTIVE]:
+				intro_call.hangup()
+			else:return false
 		KEY_F:
 			if overlay.is_empty():
 				if core.inventory.has("headlamp"):using_light=not using_light;light.visible=using_light
@@ -586,11 +678,22 @@ func _input(e:InputEvent)->void:
 		pace_control.shift(e.pressed)
 	if phase=="play" and overlay.is_empty() and bike.mode=="ride" and e is InputEventKey and e.pressed and not e.echo:
 		bike.stroke(e.physical_keycode if e.physical_keycode else e.keycode)
-	if (not qaa and e is InputEventKey and rescue.input(e)) or key(e):get_viewport().set_input_as_handled()
+	var call_key:bool=phase=="play" and overlay.is_empty() and e is InputEventKey and intro_call.state in [intro_call.State.RINGING,intro_call.State.ACTIVE] and (e.keycode if e.keycode else e.physical_keycode) in [KEY_E,KEY_X]
+	if (call_key and key(e)) or (not qaa and e is InputEventKey and rescue.input(e)) or key(e):get_viewport().set_input_as_handled()
+
+func _physics_process(dt:float)->void:
+	if phase=="play" and not qaa:unstuck.tick(dt)
 
 func _process(dt:float)->void:
 	if phase=="dying":rescue.death_frame(dt)
-	if phase!="play" or not is_instance_valid(hands):return
+	# change_scene_to_file detaches the old hands a frame before freeing them.
+	if phase!="play" or not is_instance_valid(hands) or not hands.is_inside_tree():return
+	if intro_call.present_hand():
+		phone_lift=0.
+		return
+	if overlay=="" and radio.lift>0. and core.state.battery>0. and not busy() and not bike.attached() and not core.state.down:
+		hands.search_pose(radio.lift,radio.bars,core.state.battery,core.state.temperature)
+		return
 	var show_phone:bool=overlay=="map" and not paper_mode and core.state.battery>0.
 	if show_phone or phone_lift>0. or hands.phone_visible():
 		phone_lift=move_toward(phone_lift,1. if show_phone else 0.,dt*(2.15 if show_phone else 3.8))
@@ -602,7 +705,7 @@ func _process(dt:float)->void:
 			ui.screen.modulate.a=1.
 
 func busy()->bool:
-	return rescue.stage=="contact" or trail.slide or trail.falling>0. or (is_instance_valid(hands) and not hands.action.is_empty())
+	return (trail.climb!=null and trail.climb.active) or rescue.stage=="contact" or trail.slide or trail.falling>0. or (is_instance_valid(hands) and not hands.action.is_empty())
 
 func cycle_poles()->void:
 	if bike.attached():hint("先按 E 停放自行车");return
@@ -625,19 +728,29 @@ func wear(id:String)->void:
 		play_sfx("zip" if id in ["shell","fake_shell","fleece","down","disposable_poncho","hiking_poncho"] else "cloth",-13.)
 		hint(("穿上 " if id in core.equipped.values() else "收起 ")+str(core.catalog[id].name))
 
+func visited(id:String)->bool:
+	return trail_cues.has("visit:"+id) or core.state.photos.has(id)
+
 func _photo_spot()->Array:
+	if chapter_id<3:
+		if is_instance_valid(scene):
+			var p:Vector2=scene.p2(scene.player.position)
+			for site in sights:
+				if p.distance_to(site[2])<site[3]:return [site[0],site[1]]
+		return ["",""]
 	var z:=_landmark_zone()
 	var zid:=str(z[0])
 	var zname:=str(z[1])
-	if (chapter_id==1 and zid=="window") or (chapter_id==2 and zid in ["edge","hut"]) or (chapter_id==3 and zid in ["pale_lookout","rig"]) or (chapter_id>=4 and not zid.is_empty()):
+	if (chapter_id==3 and zid in ["pale_lookout","rig"]) or (chapter_id>=4 and not zid.is_empty()):
 		return [zid,zname]
 	return ["",""]
 
 # An item can be committed several frames after the initial input.
 func item_environment(id:String)->Dictionary:
 	var env:=data_env.duplicate()
-	if id=="water_filter" and chapter_id>=4:
-		env["lake_source"]=here().get("role","")=="water"
+	if id=="water_filter":
+		if chapter_id>=4:env["lake_source"]=here().get("role","")=="water"
+		if discoveries.nearby().get("kind","")=="spring":env["spring_source"]=true
 	elif id=="cheap_power_bank":
 		env["tent"]=tent_until>0.
 	elif id=="pocket_camera":
@@ -646,36 +759,64 @@ func item_environment(id:String)->Dictionary:
 		env["photo_landmark_name"]=spot[1]
 	return env
 
+# A native crash can end the process before Godot flushes its log.
+# Keep just the latest eating action on this PC, with no player data.
+func _food_trace(id:String,step_name:String)->void:
+	if OS.get_name()!="Windows" or qaa or _item_sfx(id)!="eat":return
+	var log_file:=FileAccess.open("user://gp05_last_food.log",FileAccess.WRITE)
+	if log_file:
+		log_file.store_line("%s chapter=%d item=%s stage=%s"%[Time.get_datetime_string_from_system(),chapter_id,id,step_name])
+		log_file.close()
+
 func use_item(id:String)->void:
-	if bike.attached():hint("先按 E 停放自行车");return
+	if not is_instance_valid(scene) or not scene.is_inside_tree():return
+	# Return to the trail even if the shutter is blocked or this site was visited.
+	if id=="pocket_camera" and overlay=="bag":ui.set_overlay("bag")
+	if bike.attached():
+		hint("按 B 下车后再拍照" if core.touring and id=="pocket_camera" else "先按 E 停放自行车")
+		return
 	if id in CORE.BEDDING:
 		toggle_bedding(id)
 		return
-	if busy() or rest_until>0.:
-		hint("请先完成手上的动作或结束休整")
+	if busy():
+		hint("请先完成手上的动作")
 		return
 	if not core.inventory.has(id):
 		hint("背包中没有这件物品")
 		return
+	if rest_until>0. and id not in ["power_bank","cheap_power_bank"] and core.catalog[id].category not in ["consumable","medicine"]:
+		hint("休整中可吃喝和用药, 移动起身后再用这件物品")
+		return
+	# The landmark is sampled at the shutter press. There is no consumable prop.
+	if id=="pocket_camera":
+		queued_item=id
+		commit_item()
+		return
+	_food_trace(id,"validate")
 	# Validate against an isolated snapshot. Commit only at the contact frame.
 	var check:=CORE.new()
 	check.catalog=core.catalog
 	check.state=core.state.duplicate(true)
 	check.plan=core.plan
+	check.season=core.season
+	check.mountain=core.mountain
 	check.inventory=core.inventory.duplicate()
 	check.equipped=core.equipped.duplicate()
 	check.battery_backup_used=core.battery_backup_used
 	check.cheap_backup_used=core.cheap_backup_used
 	if not check.use(id,item_environment(id)):
+		_food_trace(id,"declined")
 		var note:=str(check.state.get("last_use_note",""))
 		hint(note if note!="" else "目前无需使用这件物品")
 		return
 	if overlay=="bag":ui.set_overlay("bag")
 	queued_item=id
+	_food_trace(id,"sound_and_prop")
 	play_sfx(_item_sfx(id),-12.)
 	if is_instance_valid(hands):
 		hold_item(id)
 		use_at=hands.length_seconds()*.61
+		_food_trace(id,"animation")
 		hint("正在使用  /  "+str(core.catalog[id].name))
 	else:commit_item()
 
@@ -684,7 +825,12 @@ func commit_item()->void:
 	queued_item=""
 	if id.is_empty():return
 	var count_before:=int(core.state.lnt_count)
+	_food_trace(id,"apply")
 	var ok:bool=core.use(id,item_environment(id))
+	_food_trace(id,"applied" if ok else "declined")
+	if ok and id=="altitude_med" and rest_until>0. and core.state.altitude_stage>0:
+		rest_until=maxf(rest_until,60.)
+		if tent_until>0.:tent_until=rest_until
 	var note:=str(core.state.get("last_use_note",""))
 	core.state["last_use_note"]=""
 	if note.is_empty():note="已使用 "+str(core.catalog[id].name) if ok else "使用条件已改变"
@@ -700,36 +846,68 @@ func here()->Dictionary:
 		if Vector2(p.x,p.z).distance_to(Vector2(a.x,a.z))<float(m.get("radius",4.3)):return m
 	return {}
 
+func _push_bike_here()->bool:
+	if core.touring or core.state.down or rest_until>0. or discoveries.card!="" or not bike.nearby(self) or not here().is_empty():return false
+	return discoveries.nearby().get("kind","") not in ["litter","relic_tent","spring","berry","mushroom","lnt_trash","stash"]
+
 func nearby_text()->String:
 	if not enabled() or not is_instance_valid(scene):return ""
 	var cue:=trail.prompt()
 	if cue!="":return cue
-	if bike.mode=="ride":return "" if core.state.risk>27. else "S 刹车 / B 下车"
+	if core.touring and bike.mode=="ride":return ""
+	if bike.mode=="ride":
+		if core.state.injury>0 and bike.speed>.1:
+			if not bike.can_ride(core.state):return "无法继续踩踏 / S 刹车停稳"
+			if data_env.get("pedal",0.)>.35:return "带伤踩踏 / 生命下降, 伤势加重"
+		if bike.winded:return "车上休息  /  体力回到 15 后松开 W 再踩"
+		if core.state.risk>27.:return ""
+		if data_env.get("up_grade",0.)>.18:return "上坡  /  连踩 W 发力, A / D 扶正"
+		if data_env.get("down_grade",0.)>.18:return "下坡  /  连点 S 稳车, 按住刹停"
+		return "S 刹车 / B 下车"
 	if bike.attached():return "B 上车 / V 推扛切换 / E 停放"
-	if bike.nearby(self) and here().is_empty():return "B 骑行 / E 推车 / V 扛车"
-	if trail.season<2 and chapter_id==1 and progress>700. and here().is_empty():return "沿旧棚后方小径前往林线"
-	if rest_until>0.:return "休整中 · 移动可中断"
+	if rest_until>0. and core.state.phone_frozen and core.state.thaw>0.:
+		return "休整中  /  手机回温 %d%%  /  1 喝水  2 进食"%floori(core.state.thaw*100.)
+	if rest_until>0.:return "休整中  /  1 喝水  2 进食  Tab 背包  /  移动起身"
+	if _push_bike_here():return "B 骑行 / E 推车 / V 扛车"
+	var discovery:=discoveries.prompt()
+	if discovery!="":return discovery
 	var m:=here()
-	var pspot:=_photo_spot() if core.inventory.has("pocket_camera") else ["",""]
-	var can_photo:=not str(pspot[0]).is_empty() and not (core.state.get("photos",{}) as Dictionary).has(str(pspot[0]))
+	var pspot:=_photo_spot()
+	var can_photo:bool=core.inventory.has("pocket_camera") and pspot[0]!="" and not core.state.photos.has(pspot[0])
+	if chapter_id<3 and pspot[0]!="" and not visited(pspot[0]) and not core.state.down and rescue.stage=="":
+		return ("E 拍照打卡" if can_photo else "E 到访打卡")+"  /  "+str(pspot[1])
 	match m.get("role",""):
 		"camp":
-			if core.camps.has(m.id) and can_photo:return "E 咔嚓打卡 · %s  /  C 休息 · T 搭帐篷"%str(pspot[1])
-			return "E 搜索旧营地 · C 休息 · T 搭帐篷"
+			if not core.camps.has(m.id):return "E 搜索旧营地  /  C 休息  T 搭帐篷"
+			if can_photo:return "E 咔嚓打卡  /  %s  /  C 休息  T 搭帐篷"%str(pspot[1])
+			return "营地已搜过  /  C 休息  T 搭帐篷"
 		"shelter":return "背风岩营位 · C 休息 · T 搭帐篷" if bool(m.get("can_pitch",false)) else "背风点 · C 休息"
 		"water":
 			if not core.inventory.has("water_filter"):return "湖岸取水点 / 需挤压滤水器"
 			if core.state.filter_cd>0.:return "滤水器冷却中 / %d s"%ceili(core.state.filter_cd)
 			return "E 使用挤压滤水器取水"
 		"evac":return "E 确认撤离（离开本局）" if mark_time>0. else "E 选择撤离"
+	if not core.state.down and core.state.injury>0:
+		if last_move_mode in ["jog","fast"]:return "带伤奔跑 / 生命下降, 伤势加重"
+		if core.state.injury==2 and core.state.buffs.painkiller>0.:return "止痛中 / 可短时慢跑或骑行, 伤势仍会加重"
+		if core.state.injury>=2:return "跛行 / 停下休息, 按 I 查看伤势"
+	if trail.season<2 and chapter_id==1 and progress>700.:return "沿旧棚后方小径前往林线"
 	if can_photo:return "E 咔嚓打卡 · %s"%str(pspot[1])
 	return ""
 
 func interact()->void:
 	if phase!="play" or busy():return
+	if discoveries.use():
+		repaint()
+		return
 	var m:=here()
-	var pspot:=_photo_spot() if core.inventory.has("pocket_camera") else ["",""]
-	var can_photo:=not str(pspot[0]).is_empty() and not (core.state.get("photos",{}) as Dictionary).has(str(pspot[0]))
+	var pspot:=_photo_spot()
+	var can_photo:bool=core.inventory.has("pocket_camera") and pspot[0]!="" and not core.state.photos.has(pspot[0])
+	if chapter_id<3 and pspot[0]!="" and not visited(pspot[0]) and not can_photo and not core.state.down and rescue.stage=="" and not bike.attached():
+		trail_cues["visit:"+str(pspot[0])]=true
+		hint("已打卡  /  "+str(pspot[1]))
+		repaint()
+		return
 	match m.get("role",""):
 		"water":
 			if not core.inventory.has("water_filter"):hint("需要挤压滤水器才能在这里取水")
@@ -740,19 +918,21 @@ func interact()->void:
 		"camp":
 			if core.camps.has(m.id):
 				if can_photo:use_item("pocket_camera")
-				else:hint("这里已搜过，可避风休息")
+				else:hint("这里已搜过, 可避风休息")
 				return
 			var found: Dictionary=core.search_camp(m.id)
 			var names:=PackedStringArray()
 			for k in found:names.append(str(core.catalog[k].name)+" ×"+str(found[k]))
 			if not found.is_empty():play_sfx("cloth",-15.)
-			hint("找到："+ "、".join(names) if not found.is_empty() else "营地已经空了，仍可避风")
+			hint("找到  /  "+" + ".join(names) if not found.is_empty() else "营地已经空了, 仍可避风")
 		"shelter":
 			if can_photo:use_item("pocket_camera")
 			else:rest(false)
 		_:
 			if can_photo:use_item("pocket_camera")
-			else:hint("这里没有可交互地点。C 原地休息")
+			else:
+				var searched:=discoveries.prompt()
+				hint(searched if searched!="" else "这里没有可交互地点. C 原地休息")
 
 func end_rest()->void:
 	rest_until=0.
@@ -796,7 +976,8 @@ func rest(tent:bool)->void:
 		hint("需要有帐篷，并在平整的背风营地部署");return
 	trail.crouch=false
 	play_sfx("zip" if tent else "cloth",-13.)
-	rest_until=60. if not core.state.wounds.is_empty() and not qaa else 10.
+	var needs_recovery:bool=not core.state.wounds.is_empty() or core.state.altitude_stage>0
+	rest_until=60. if needs_recovery and not qaa else 10.
 	tent_until=rest_until if tent else 0.
 	if tent and ResourceLoader.exists("res://characters/Prop.gd"):
 		if is_instance_valid(camp_mesh):camp_mesh.queue_free()
@@ -829,13 +1010,15 @@ func movement(dt:float,direction:Vector3, route:Vector3, grounded:bool)->float:
 	var kind:="trail" if route.y<2.6 else "grass"
 	var gully:bool=chapter_id==2 and scene.Cross.in_gully(xy)
 	if gully:kind="scree"
+	if chapter_id<=2 and grounded and not bike.attached() and scene.shortcut.bounds.has_point(xy) and trail.climb.on_stone(p):
+		kind="scree"
 	if chapter_id==3 and (scene.granite(xy)>.66 or (scene.granite(xy)>.57 and (route.y>1.45 or route.x>=752.))):kind="scree"
 	if chapter_id==3 and route.y>3.1 and scene.granite(xy)>.73:kind="boulder"
 	if chapter_id>=4:
 		var rock:float=scene.granite(xy)
 		kind="boulder" if rock>.89 else ("scree" if rock>.52 else ("grass" if scene.footpath(xy)>1. else "trail"))
 	var wx:=weather_read()
-	var covered:bool=scene.snowpack.cover(xy)>=.38 if chapter_id>=3 else wx.get("id","")=="snow" and float(wx.get("rain",0.))>.3
+	var covered:bool=scene.snowpack.cover(xy)>=.38 if chapter_id>=3 else wx.snowing and float(wx.rain)>.3
 	if kind!="boulder" and covered:kind="snow"
 	elif kind=="scree" and float(wx.get("rain",0.))>.4:kind="wet_rock"
 	var loose:=0.
@@ -856,14 +1039,17 @@ func movement(dt:float,direction:Vector3, route:Vector3, grounded:bool)->float:
 		elif route.x>=395. and route.x<465.:wind_mul=.41
 		elif route.x>650.:wind_mul=1.23
 	data_env={"terrain":kind,"offset":route.y,"route_lee":route.z>.5,"slope":maxf(incline,0.),"downhill":maxf(-incline,0.),"loose":loose,"counter":int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),"wind_multiplier":wind_mul,"rain_protection":.30 if in_shelter else 0.,"shelter":in_shelter,"can_pitch_tent":bool(m_here.get("can_pitch",false)) or str(m_here.get("role",""))=="camp","visibility":float(scene.skyline.visible_distance) if chapter_id==3 else float(wx.visibility)}
+	data_env.hut=m_here.get("id","") in ["forest_hut","station"]
 	if phase!="play":return 0.
+	if not qaa:unstuck.remember(route.y,grounded)
 	var mode:="idle"
+	if radio.raised:pace_control.reset()
 	var shift_held:=Input.is_physical_key_pressed(KEY_SHIFT)
 	var ctrl_held:=Input.is_physical_key_pressed(KEY_CTRL)
 	trail.crouch=ctrl_held and not bike.attached() and not core.state.down and rest_until<=0. and not trail.slide
 	data_env["crouch"]=trail.crouch
 	if gully:data_env["gully"]=true
-	if chapter_id>=4:data_env["open_terrain"]=true
+	if chapter_id in [4,5] or (chapter_id==6 and scene.canopy(xy)<.35):data_env["open_terrain"]=true
 	if trail.falling>0. or trail.slide or rescue.stage=="contact" or core.state.down:
 		pace_control.reset()
 		if bike.attached():bike.park(self,trail.slide or trail.falling>0.)
@@ -879,9 +1065,9 @@ func movement(dt:float,direction:Vector3, route:Vector3, grounded:bool)->float:
 		return 0.
 	var moving:=direction.length_squared()>.0001
 	if moving and rest_until>0. and not qaa:end_rest();msg_t=0.
-	if bike.attached() or ctrl_held or busy() or core.state.down or rest_until>0.:
+	if bike.attached() or ctrl_held or busy() or radio.raised or core.state.down or rest_until>0.:
 		pace_control.reset()
-		if moving:mode=bike.mode if bike.attached() else ("careful" if ctrl_held else "walk")
+		if moving:mode=bike.mode if bike.attached() else ("careful" if ctrl_held or radio.raised else "walk")
 	else:
 		var can_sprint:bool=not sprint_needs_release and core.movement_mode("fast")=="fast"
 		mode=pace_control.advance(dt,moving,can_sprint)
@@ -900,6 +1086,8 @@ func _landmark_zone()->Array:
 	if chapter_id>=4:return scene.nearby(p)
 	if chapter_id<3:
 		if here().get("role","")=="evac":return ["gully","沟口下撤点"]
+		var site:=_photo_spot()
+		if site[0]!="":return site
 		if not here().is_empty():return ["hut","冷杉旧营地" if chapter_id==1 else "最后一棵树"]
 		if progress<26.:return ["trailhead","棠口林道" if chapter_id==1 else "林线下缘"]
 		if chapter_id==1:
@@ -908,11 +1096,9 @@ func _landmark_zone()->Array:
 			if progress>=128. and progress<153.:return ["roots","倒木岔口"]
 			if progress>=195. and progress<218.:return ["rise","折返陡坡"]
 			if progress>=300. and progress<326.:return ["crest","林脊上沿"]
-			if p.distance_to(Vector2(79,2))<10.:return ["window","林窗回望"]
 			if progress>=540. and progress<562.:return ["fir","冷杉林下"]
 		if chapter_id==2:
 			if p.distance_to(Vector2(278,-277))<12.:return ["island","盆景原岔口"]
-			if p.distance_to(Vector2(363,-264))<9.:return ["edge","风口"]
 		return ["",""]
 	if p.distance_to(scene.shift(610,-2.3))<9.:return ["water","水洼子旧营地"]
 	if p.distance_to(scene.shift(408,-7.5))<6.5:return ["pale_lookout","白裂石回望台"]
@@ -925,6 +1111,16 @@ func _landmark_zone()->Array:
 	return ["",""]
 
 func _update_landmarks(dt:float)->void:
+	if not sights.is_empty() and msg_t<=0. and not busy() and rescue.stage=="" and not core.state.down:
+		var p:Vector2=scene.p2(scene.player.position)
+		for site in sights:
+			var key:="guide:"+str(site[0])
+			if trail_cues.has(key) or visited(site[0]):continue
+			var distance:float=p.distance_to(site[2])
+			if distance>site[3] and distance<=36.:
+				trail_cues[key]=true
+				hint("%s  /  约 %d m  ·  %s"%[site[1],roundi(distance),site[4]])
+				break
 	var z:=_landmark_zone()
 	var zid:String=z[0]
 	if zid!="" and zid!=active_landmark_id:
@@ -933,7 +1129,7 @@ func _update_landmarks(dt:float)->void:
 		landmark_timer=3.6
 		if chapter_id==1 and trail.season==0 and not trail_cues.has(zid):
 			trail_cues[zid]=true
-			var guide:={"blaze":"沿橙色路标前进    /    Shift 跑步    P 随身听","turn":"前方右转, 留意倒木","roots":"记住倒木的位置, 上方林窗可以回望这里","rise":"这一段更陡, 放慢脚步能保留体力","window":"向谷底回望, 找找刚才的倒木","fir":"穿过冷杉林, 到旧棚搜索补给"}
+			var guide:={"blaze":"沿橙色路标前进    /    Shift 跑步    P 随身听","turn":"前方右转, 留意倒木","roots":"靠近倒木, W + 空格翻越 / 在岩沿按空格下行","rise":"这一段更陡, 放慢脚步能保留体力","window":"回望倒木 / 按住 U 举高手机找信号","fir":"穿过冷杉林, 到旧棚搜索补给"}
 			if guide.has(zid) and msg_t<=0.:hint(guide[zid])
 	elif zid=="":
 		active_landmark_id=""
@@ -999,7 +1195,7 @@ func _stride(dt:float,distance:float,grounded:bool)->void:
 	if pace>.04 and delta.length_squared()>.000001:
 		walk_dir=scene.player.basis.inverse()*delta.normalized()
 	var fast:=last_move_mode in ["jog","fast"]
-	var target:=1.16 if last_move_mode=="careful" else (lerpf(2.04,2.54,pace_control.blend) if fast else 1.60)
+	var target:=1.16 if last_move_mode=="careful" else (lerpf(2.04,2.76,pace_control.blend) if fast else 1.60)
 	stride_len=move_toward(stride_len,target,dt*5.)
 	var old:=trail_cycle
 	trail_cycle=fposmod(old+distance*TAU/stride_len,TAU)
@@ -1008,20 +1204,32 @@ func _stride(dt:float,distance:float,grounded:bool)->void:
 	var sway:float=hands.moving if opt_bob and bike.mode!="ride" else 0.
 	camera.position=Vector3(cos(trail_cycle)*.010*sway,1.65-sway*(cos(trail_cycle*2.-.55)*(.009+.007*run)+run*.021),0)
 	camera.rotation.z=-cos(trail_cycle)*.004*sway
-	camera.fov=53.+3.6*run if opt_bob else 53.
+	camera.fov=53.+5.2*run if opt_bob else 53.
+	if float(core.state.get("buffs",{}).get("shroom_trip",0.))>0.:
+		camera.rotation.z+=sin(float(core.state.elapsed)*2.4)*.045
+		camera.fov+=sin(float(core.state.elapsed)*3.1)*2.5
 	if opt_bob and core.state.injury>=2 and not core.state.down and not trail.slide and not trail.crouch:
 		var limp:=sway*maxf(0.,sin(trail_cycle))
 		camera.position.y-=limp*.032
 		camera.rotation.z+=limp*.022
 	trail.pose(dt,camera)
+	if trail.climb.active and trail.climb.low_step:trail.climb.follow_step(camera)
 	hands.heading=walk_dir
 	hands.forward=clampf(-walk_dir.z,-1.,1.)
 	hands.stride_length=stride_len
+	var active_item:String=hands.action
 	hands.update(dt,pace,camera.rotation.x,last_move_mode,trail_cycle)
+	if active_item!="" and hands.action=="":_food_trace(active_item,"finished")
+	if trail.climb.scrambling or (trail.climb.active and trail.climb.height>.35):
+		trail.climb.pose(hands,camera)
+		body_model.hide()
+		return
 	if bike.attached():
 		bike.update_pose(self,dt,distance)
 		if bike.mode=="ride":
-			body_model.hide()
+			# Skip skinning and both leg solves while looking along the trail.
+			body_model.visible=camera.rotation.x<-.20
+			if body_model.visible:body_model.call("ride_pose",bike.model)
 			return
 	if rescue.stage=="contact":rescue.look_at_medic(dt,camera)
 	if rescue.prone>.01:
@@ -1062,6 +1270,9 @@ func step(dt:float,travelled:float,intended_move:bool=false,grounded:bool=true)-
 		rescue.drill-=dt
 		if rescue.drill<=0.:core.impact(11.,0.,true,-1.)
 	trail.tick(dt)
+	radio.frame(dt)
+	discoveries.tick(dt)
+	intro_call.tick(dt)
 	if bike.attached() and (trail.falling>0. or trail.slide or core.state.down):bike.park(self,true)
 	if core.state.hp<=0.:
 		finish("failed")
@@ -1074,6 +1285,7 @@ func step(dt:float,travelled:float,intended_move:bool=false,grounded:bool=true)-
 		if not queued_item.is_empty() and (hands.clock>=use_at or hands.action.is_empty()):commit_item()
 	if rescue.stage=="contact":return
 	pending_m+=travelled
+	if core.touring and bike.mode=="ride":core.state.ride_distance+=travelled
 	if grounded:sim_displaced_m+=travelled
 	if intended_move and (not grounded or travelled<.004):sim_push_t+=dt
 	_update_landmarks(dt)
@@ -1092,7 +1304,8 @@ func step(dt:float,travelled:float,intended_move:bool=false,grounded:bool=true)-
 	if r1_stop_mark>0. and not r1_notified and progress>=r1_stop_mark:
 		r1_notified=true
 		hint("第一轮试玩段（0-535 m）已完成，可继续探索或按 Esc 查看")
-	sim_acc+=dt*(8. if rescue.accelerated else 1.)
+	var elapsed:=dt*(8. if rescue.accelerated else 1.)
+	sim_acc+=elapsed
 	if qaa:
 		if qa=="evac" and here().get("role","")=="evac":
 			interact()
@@ -1102,13 +1315,16 @@ func step(dt:float,travelled:float,intended_move:bool=false,grounded:bool=true)-
 	while sim_acc>=.5 and phase=="play":
 		sim_acc-=.5
 		_survival_tick()
+	_update_atmosphere(elapsed)
 
 func _survival_tick()->void:
 	var resting:=rest_until>0.
 	var displaced:=sim_displaced_m>=.08 and not resting
-	var pushing:=(not displaced) and (sim_push_t>=.15) and not resting
+	# The slide controller owns movement while the input mode is idle.
+	# Do not give a fallen hiker rest recovery while slipping or airborne.
+	var pushing:bool=rescue.unstable_crawl() or ((not displaced) and sim_push_t>=.15 and not resting)
 	var before:float=core.state.battery
-	core.tick(.5,data_env,{"mode":"idle" if resting else str(data_env.get("move_mode","idle")),"distance":pending_m,"displaced":displaced,"pushing":pushing,"resting":resting,"tent":tent_until>0.,"navigation":navigation,"flashlight":false,"hands_busy":busy()})
+	core.tick(.5,data_env,{"mode":"idle" if resting else str(data_env.get("move_mode","idle")),"distance":pending_m,"displaced":displaced,"pushing":pushing,"resting":resting,"tent":tent_until>0.,"navigation":navigation or radio.raised,"flashlight":false,"hands_busy":busy()})
 	var step_note:=str(core.state.get("last_use_note",""))
 	if not step_note.is_empty():
 		hint(step_note)
@@ -1117,12 +1333,18 @@ func _survival_tick()->void:
 	if bool(core.state.get("sprint_locked",false)) and Input.is_physical_key_pressed(KEY_SHIFT):
 		sprint_needs_release=true
 	phone_warning(before)
+	radio.track()
 	cough_cd=maxf(0.,cough_cd-.5)
 	if not qaa and opt_audio_pulse and core.state.illness>0 and cough_cd<=0.:
 		sample_voice(breath_player,"cough_f" if is_female() else "cough",-14.,1.)
 		breath_cd=maxf(.85,breath_cd)
 		cough_cd=12. if core.state.illness==2 else 20.
-	rest_until=maxf(0.,rest_until-.5);tent_until=maxf(0.,tent_until-.5)
+	# Waiting advances the world clock, but a seated hiker keeps their shelter
+	# until they move. Let an item animation finish before packing bedding.
+	var warming:bool=core.state.phone_frozen and (tent_until>0. or data_env.get("hut",false) or (core.inventory.has("stove_kit") and data_env.get("shelter",false)))
+	if rescue.stage=="" and not rescue.accelerated and not warming and queued_item.is_empty():
+		rest_until=maxf(0.,rest_until-.5)
+		tent_until=maxf(0.,tent_until-.5)
 	if resting and rest_until<=0.:end_rest()
 	msg_t=maxf(0.,msg_t-.5);mark_time=maxf(0.,mark_time-.5)
 	read_weather(progress,scene.skyline.visible_distance if chapter_id==3 else 0.)
@@ -1138,16 +1360,59 @@ func _survival_tick()->void:
 	repaint()
 
 func read_weather(route_m:float,_visibility:float)->void:
-	var old_density:=float(reading.get("sky_density",.21))
+	if reading.is_empty() or core.state.elapsed<=0.:atmosphere.clear()
 	reading=core.weather()
+	cloud_target=_cloud_cover()
 	reading["regional_visibility"]=reading.visibility
-	var sky_target:float={"clear":.21,"overcast":.56,"fog":.71,"wind":.65,"rain":.88,"snow":.93}.get(reading.id,.4)
-	if reading.has("alpine_warning"):sky_target=maxf(sky_target,.67)
-	if reading.has("alpine"):sky_target=maxf(sky_target,.85)
-	reading["sky_density"]=move_toward(old_density,sky_target,.021) if route_m>0. else sky_target
 	reading["local_wind"]=float(reading.wind)*float(data_env.get("wind_multiplier",1.))
+	if atmosphere.is_empty():_update_atmosphere(0.)
 	if chapter_id==3 and route_m>=693. and route_m<758.:
 		reading["visibility"]=minf(float(reading.visibility),float(data_env.get("visibility",120.)))
+
+# Move the leading edge of an incoming deck into the committed warning.
+# No new draws. Alpine squalls already have their own leading clouds.
+func _cloud_cover()->Vector2:
+	var cover:=Vector2(reading.sky_density,reading.low_clouds)
+	if not core.state.has("weather_seed"):return cover
+	var next:int=core._weather_index()
+	if next+1<core.plan.size() and core.plan[next+1][0]-core.state.elapsed<=CORE.Regional.WARNING:next+=1
+	if next==0:return cover
+	var age:=float(core.state.elapsed)-float(core.plan[next][0])
+	if age>=CORE.Regional.BLEND:return cover
+	var a:Dictionary=CORE.WX[core.plan[next-1][1]]
+	var b:Dictionary=CORE.WX[core.plan[next][1]]
+	var rise:=Vector2(b.sky_density-a.sky_density,b.low_clouds-a.low_clouds)
+	var high:=smoothstep(-CORE.Regional.WARNING,CORE.Regional.BLEND,age)
+	var low:=smoothstep(-CORE.Regional.WARNING*.62,CORE.Regional.BLEND,age)
+	if rise.x>0.:cover.x=maxf(cover.x,a.sky_density+rise.x*high)
+	if rise.y>0.:cover.y=maxf(cover.y,a.low_clouds+rise.y*low)
+	return cover
+
+# Only the renderer and rain loop read this state. Keep it across handoffs,
+# including the point where route progress returns to zero on a new segment.
+func _update_atmosphere(dt:float)->void:
+	if reading.is_empty():return
+	var first:=atmosphere.is_empty()
+	var night:=float(reading.night)
+	atmosphere["darkness"]=move_toward(atmosphere.get("darkness",night),night,dt/18.)
+	# Fog and visibility track the hazard closely. Broken low cloud dissipates
+	# more slowly, so there is still motion between the spurs after a shower.
+	for key:String in ["sky_density","low_clouds","fog","rain","mountain_mist","regional_visibility","local_wind"]:
+		var value:=float(reading.get(key,0.))
+		if key=="sky_density":value=cloud_target.x
+		if key=="low_clouds":value=cloud_target.y
+		var old:=float(atmosphere.get(key,value))
+		var rate:=3.
+		if key=="sky_density":rate=.81 if old<value else .31
+		if key=="low_clouds":rate=.64 if old<value else .14
+		if key=="local_wind":rate=1.15
+		if key=="rain":rate=1.6
+		atmosphere[key]=lerpf(old,value,1. if first else 1.-exp(-dt*rate))
+	# Keep the outgoing particle type until the last drops or flakes fade.
+	if first or reading.id in ["rain","snow"]:
+		var snow:=float(reading.snowing)
+		var previous:=float(atmosphere.get("snowfall",snow))
+		atmosphere["snowfall"]=snow if atmosphere.rain<.01 else move_toward(previous,snow,dt*.25)
 
 func finish(outcome:String)->void:
 	if phase!="play":return
@@ -1159,6 +1424,7 @@ func finish(outcome:String)->void:
 	complete(outcome)
 
 func complete(outcome:String)->void:
+	intro_call.reset()
 	if is_instance_valid(rescue.voice):rescue.voice.stop()
 	if is_instance_valid(breath_player):breath_player.stop()
 	if is_instance_valid(pulse_player):pulse_player.stop()
@@ -1169,7 +1435,16 @@ func complete(outcome:String)->void:
 	scene.wind.stop()
 	scene.feet.stop()
 	if chapter_id==3:scene.ring.stop()
-	var report:Dictionary=core.finish(outcome)
+	var snap:Dictionary=view()
+	var extra:Dictionary={
+		"route_ratio":1. if outcome=="success" and chapter_id==6 else clampf(float(snap.route_progress)/maxf(1.,float(snap.route_length)),0.,1.),
+		"chapter":chapter_id,
+		"chapter_name":CHAPTER_NAMES[chapter_id],
+		"character":character,
+		"season":trail.season
+	}
+	var report:Dictionary=core.finish(outcome,extra)
+	if core.touring:report["ride_distance"]=core.state.ride_distance
 	report["reason"]="穿越完成" if outcome=="success" else "已从指定岔口安全撤离" if outcome=="evacuated" else "跌落或身体状态恶化" if float(core.state.hp)>0. else "失温" if float(core.state.temperature)<35. else "补给耗尽"
 	if outcome=="rescued":report.reason="救援队已抵达并协助你安全撤离"
 	elif outcome=="failed" and core.fatal_reason!="":report.reason=core.fatal_reason+"  /  失去生命体征"

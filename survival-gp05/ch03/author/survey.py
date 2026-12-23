@@ -30,9 +30,39 @@ def survey(points,length,k,shift,verbose=True):
     if verbose:print('Arc',round(s[-1],2), 'offset',round(mid,1),'curve control',data[k]+np.array(shift)*mid)
     return np.stack([np.interp(np.arange(length+1),s,col) for col in p.T],axis=-1)
 a=survey([(0,0),(0,15),(0,19),(-20,42),(-46,64),A],120,4,(-1,-.5))
-b=survey([A,(-65,109),(-84,130),(-125,138),B],120,2,(0,1))
-c=survey([B,(-193,169),(-228,198),(-237,223),C],160,2,(-1,-.3))
+# Swing around the exposed tooth, cross the saddle and climb the next rib.
+# Solve each leg to its original chainage so the two junctions stay fixed.
+b=survey([A,(-66,110),(-84,125),(-102,128),(-121,132),(-138,145),B],120,2,(0,1))
+c=survey([B,(-162,160),(-189,165),(-206,180),(-229,194),(-234,218),C],160,4,(-1,-.3))
+# Round the split tors in plan, keeping the chainage and approach to both
+# forks. The chord absorbs the length taken up by the short opposing bends.
+def shoulder(path, first, last, turns):
+    src=path[first:last+1]
+    t=np.linspace(0.,1.,len(src))[:,None]
+    chord=src[0]+t*(src[-1]-src[0])
+    gap=src-chord
+    along=np.arange(first,last+1)
+    weight=np.sin(np.pi*t)**2
+    off=sum(move*np.exp(-((along-at)/width)**2) for at,width,move in turns)
+    side=np.gradient(src,axis=0)
+    side=side[:,::-1]*[1.,-1.]/np.linalg.norm(side,axis=1)[:,None]
+    lo,hi=0.,1.7
+    for _ in range(28):
+        gain=(lo+hi)*.5
+        curve=src+weight*((gain-1.)*gap+side*off[:,None])
+        arc=np.r_[0.,np.cumsum(np.linalg.norm(np.diff(curve,axis=0),axis=1))]
+        if arc[-1]>last-first:hi=gain
+        else:lo=gain
+    assert abs(arc[-1]-(last-first))<.01
+    path[first:last+1]=np.column_stack([np.interp(along-first,arc,col) for col in curve.T])
+
+shoulder(b,13,113,[(41,7,1.62),(56,6,-1.6),(71,7,1.64),(85,5,-1.68)])
+shoulder(c,8,98,[(28,6,-1.35),(40,6,1.43),(55,5,-1.21),(68,6,1.69),(78,5,-1.9)])
 lee=survey([B,(-129,183),(-141,214),(-193,235),C],205,2,(1,.7))
+# Leave the pass on a diagonal before curling into the lee. Rejoin at
+# metre 80, preserving the existing lower hollow and return climb.
+splay=lee[0]+np.array([(2.8,-5.2),(13.,-12.7),(32.,-26.),(46.,-40.)])@frame
+lee[:81]=survey([lee[0],*splay,lee[74],lee[80]],80,2,(1.,0.))
 d=survey([C,(-265,282),(-288,317),(-303,337),D],135,2,(-1,-.55))
 e=survey([D,(-262,333),(-235,315),(-211,309),E],120,2,(-.2,-1))
 f=survey([E,(-149,325),(-98,357),F],135,1,(0,-1))
@@ -50,9 +80,9 @@ def profile(s,g):
     for k in range(2):y[1:-1]=.25*(y[:-2]+y[2:]+2*y[1:-1])
     return y
 s=np.arange(-26,921)
-grades=[(-26,-1.17),(14,.63),(50,3.6),(100,7.4),(115,8.9),(120,9),(131,8.25),(150,3.8),(187,-6.4),(226,-14.9),(240,-16),(253,-15.1),(320,-1.1),(347,4.6),(385,10.9),(400,12),(424,13.5),(468,19),(522,28.4),(535,29),(553,27.4),(625,13.2),(655,11),(666,12.7),(691,21.8),(700,23.4),(740,24.8),(760,25.8),(790,37),(810,41.8),(841,46.1),(885,57.6),(900,59),(920,59)]
+grades=[(-26,-1.17),(14,.63),(50,3.6),(100,7.4),(115,8.9),(120,9),(131,8.25),(147,4.9),(163,-.73),(171,-1.24),(181,-4.9),(192,-8.28),(201,-9.3),(217,-15.32),(232,-19.85),(240,-20.5),(250,-19.74),(264,-15.1),(273,-13.61),(285,-9.45),(297,-7.92),(309,-3.57),(319,-2.71),(342,4.92),(356,6.15),(385,10.9),(400,12),(424,13.5),(468,19),(522,28.4),(535,29),(553,27.4),(625,13.2),(655,11),(666,12.7),(691,21.8),(700,23.4),(740,24.8),(760,25.8),(790,37),(810,41.8),(841,46.1),(885,57.6),(900,59),(920,59)]
 y=profile(s,grades)
-l=profile(np.arange(206),[(0,-16),(16,-17.4),(53,-22),(75,-20.8),(100,-15),(140,-5),(174,5.6),(205,12)])
+l=profile(np.arange(206),[(0,-20.5),(16,-20.9),(53,-22),(75,-20.8),(100,-15),(140,-5),(174,5.6),(205,12)])
 l[0],l[-1]=y[266],y[426]
 X0,Z0=208,-1060
 NX,NZ=641,673
@@ -212,16 +242,6 @@ stone = np.clip(stone + 0.58 * c1_scree, 0.0, 1.0)
 c2_calm = between(lp, 50, 160, 12) * smooth(6.5, 2.0, leg) * blend
 stone = np.clip(stone * (1.0 - 0.62 * c2_calm), 0.0, 1.0)
 
-# The outer side of the sunny shoulder falls sooner than the sheltered bank.
-# Take the signed cross section from the same survey as the walk and the map.
-idx = np.clip(np.rint(pt+26).astype(int), 1, len(main_w)-2)
-direction = main_w[idx+1] - main_w[idx-1]
-side = ((z-main_w[idx,1])*direction[:,:,0] - (x-main_w[idx,0])*direction[:,:,1]) / np.maximum(.01, np.linalg.norm(direction,axis=2))
-cross = between(pt,263,293,12) + .79*between(pt,136,177,14)
-cross *= (1.-smooth(8.,22.,dist)) * smooth(.78,4.,r) * (1.-blend)
-slope = side * np.where(side<0.,.73,.44) + .27*fr + .12*gr
-height += cross * (h+slope-height)
-
 # A broad, wind-scoured back slope behind the ruined stand (04-03).
 # Preserve the 14 m handoff and the surveyed approach, including their masks.
 east, north = X-u, Z-v
@@ -260,6 +280,314 @@ for a,b,breadth in [
     cap += 2.5*nr+1.2*fr+.38*gr-2.8*smooth(1.,3.1,lip+fr)
     bedrock += weight*(cap-bedrock)
 height += 13.*np.tanh((bedrock-height)/13.)
+
+# Grade a broad grass bench into a broken lip. Both route centrelines,
+# the turn onto the lookback terrace and the split rock stay on the survey.
+meadow = between(pt,60.,98.,21.)*smooth(2.7,6.,r)*(1.-smooth(8.,16.,dist))
+original = height.copy()
+height += meadow*(h-.043*dist+.24*rough-height)
+height += (blur(height-original,28)-(height-original))*smooth(7.,16.,r)
+
+# Continental divide, 120-400 m. Reorient a continuous saddle and both
+# drainages from the 1 arcsec Copernicus GLO-30 N33 E107 tile. The float32
+# cache is a pixel-for-pixel copy of .work/Qinling.tif, north at row zero.
+tile = np.load(Path(__file__).resolve().parents[3]/'.work'/'dem.npy',mmap_mode='r')
+assert tile.shape == (3600,3600)
+def relief_at(along,across):
+    # One game metre covers six source metres. Bring the shallowest part
+    # of the pass onto the fork while retaining the sloping western face.
+    bend = 15.*np.exp(-(along/35.)**2)+6.*np.exp(-((along-83.)/25.)**2)
+    row = 311.-(across+bend)*6./30.82
+    col = 2225.-along*6./25.68
+    j,i = np.floor(row).astype(int),np.floor(col).astype(int)
+    a,b = row-j,col-i
+    upper = tile[j,i]*(1.-b)+tile[j,i+1]*b
+    lower = tile[j+1,i]*(1.-b)+tile[j+1,i+1]*b
+    return ((1.-a)*upper+a*lower-tile[311,2225])*.182
+
+# Apply a slowly varying height correction across the whole mountainside.
+# This preserves the two fixed junctions without extruding the winding trail.
+def saddle_axes(px,pz):
+    dx,dz = px-main_w[266,0],pz-main_w[266,1]
+    return -.57*dx-.82*dz,.82*dx-.57*dz
+along,across = saddle_axes(x,z)
+section = slice(26+120,26+401)
+axis,offset = saddle_axes(*main_w[section].T)
+assert np.all(np.diff(axis)>0)
+kernel = np.hanning(23)
+datum = np.convolve(np.pad(y[section]-relief_at(axis,offset),11,mode='edge'),
+                    kernel/kernel.sum(),mode='valid')
+face = relief_at(along+1.2*nr+.47*fr,across+.82*nr+.55*fr)
+face += np.interp(along,axis,datum)
+
+# Follow the natural fall line. Fractures leave short ledges above the
+# apron, and the finer stones collect below convex ribs in widening fans.
+dz,dx = np.gradient(face)
+steep = np.hypot(dx,dz)
+apron = smooth(5.,62.,-across)
+strike = along-.39*across+.34*face+1.84*nr+.62*fr
+fracture = abs(np.sin(.087*strike)+.51*np.sin(.211*strike+.88*nr)+.24*fr)
+chute = 1.-smooth(.04,.29+.46*apron,fracture)
+lip = smooth(.21,.61,steep+.26*nr-.22*apron)
+cut = smooth(1.,17.,r)*chute*(1.1+2.3*apron)
+face += (.32+.74*lip)*(1.25*nr+.62*fr+.24*gr)-cut
+face += lip*(1.-apron)*np.clip(4.*fr+nr,-.87,.87)
+talus = np.clip(.11+.36*lip+.44*chute+.22*apron+.18*fr+.13*gr,0.,1.)
+
+# Rejoin the original shoulder at the high bend so it still opens onto
+# the survey rig. Leave both handoffs and the lee fork at their old grade.
+patch = smooth(-133.,-84.,along)*(1.-smooth(72.,95.,along+.20*across))
+patch *= smooth(-121.,-67.,across)*(1.-smooth(19.,59.,across))
+patch *= smooth(4.,23.,leg)*smooth(8.,19.,d_look)*smooth(9.,21.,d_camp)
+edge = np.maximum(.1,dist-1.48+.24*fr)
+face += (1.-smooth(3.5,8.,dist))*(h+edge*np.tanh((face-h)/edge)-face)
+patch *= smooth(1.96,4.05,r)
+height += patch*(face-height)
+stone += patch*(talus-stone)
+
+# A stepped western wall behind the climb. Its oblique fractures broaden
+# into scree chutes running down the exposed face toward the valley.
+axis = -z+.19*(x-338.)
+along = [716,742,766,783,802,814,831,850,858,873,891,913,932]
+spine = np.interp(axis,along,[368,353,344,341,330,320,327,320,322,313,319,327,332])
+top = np.interp(axis,along,[174,198,221,238,248,236,246,258,252,266,260,250,247])
+flank = x-spine+2.6*nr+.75*fr
+joint = abs(axis-.31*flank+3.2*nr+.7*fr-830.)
+split = np.minimum.reduce([joint,abs(joint-24.),abs(joint-55.)])
+chute = 1.-smooth(.6,3.2+.12*abs(flank),split)
+wall = top-.86*abs(flank)+.24*flank+1.36*rough
+wall -= 4.3*smooth(2.,5.,flank+1.8*fr)+chute*(3.+.19*abs(flank))
+band = between(axis,756.,893.,36.)*(1.-smooth(13.,61.,abs(flank)))*smooth(6.,26.,r)
+band *= smooth(9.,19.,d_look)*smooth(10.,20.,d_camp)
+height += band*30.*np.tanh((wall-basel-height)/30.)
+stone = np.maximum(stone,band*np.clip(.62+.39*chute+.21*nr+.1*fr,0.,1.))
+
+# On the return view a pair of granite summits rises behind the long
+# grass shoulder. Keep the central notch open from the arrival gate.
+ridge = Z+.29*X
+knots = [56,88,118,143,158,169,181,196,205,217,237,259,288,307]
+spine = np.interp(ridge,knots,[38,42,35,39,41,46,48,52,51,55,45,39,41,54])
+top = np.interp(ridge,knots,[206,225,247,261,267,258,263,251,254,249,260,277,259,215])
+flank = X-spine+1.93*nr+.66*fr
+joint = ridge-.45*flank+2.1*nr+.48*fr
+split = np.minimum.reduce([abs(joint-j) for j in [137.,172.,201.,230.,248.,279.]])
+chute = 1.-smooth(.7,3.1+.16*abs(flank),split)
+wall = top-.88*abs(flank)+.18*flank+1.47*rough
+wall -= 4.8*smooth(1.,4.,-flank+1.4*fr)+chute*(3.7+.13*abs(flank))
+band = between(ridge,117.,276.,51.)*smooth(9.,34.,X)*(1.-smooth(22.,74.,abs(flank)))
+height += blur(band*(wall-basel-height),5)
+stone = np.maximum(stone,band*np.clip(.55+.52*chute+.26*fr+.15*nr,0.,1.))
+
+# Outside the saddle use three measured slopes from the same GLO-30 tile.
+# Fit each swath to a whole shoulder, including the ground across the bend,
+# so a winding path can traverse a hillside without making its own ridge.
+def shoulder_dem(section, row, col, azimuth, span, relief, datum):
+    centre = main_w[section+26]
+    angle = math.radians(azimuth)
+    c,s = math.cos(angle),math.sin(angle)
+    dx,dz = x-centre[0],z-centre[1]
+    xx = col+(c*dx-s*dz)*span/25.68
+    zz = row+(s*dx+c*dz)*span/30.82
+    i,j = np.floor(xx).astype(int),np.floor(zz).astype(int)
+    fx,fz = xx-i,zz-j
+    a = tile[j,i]*(1.-fx)+tile[j,i+1]*fx
+    b = tile[j+1,i]*(1.-fx)+tile[j+1,i+1]*fx
+    return y[section+26]+((a*(1.-fz)+b*fz)-datum)*relief/span
+
+# Centre chainage, source row and column, rotation, horizontal compression,
+# vertical gain relative to that compression, and source elevation datum.
+grass = shoulder_dem(70,182.67,1807.09,312.88,6.46,1.165,3482.96)
+turn = shoulder_dem(532,231.76,2468.54,306.08,8.09,1.355,3260.51)
+climb = shoulder_dem(768,262.97,2306.23,93.86,5.64,.937,3246.53)
+entry = between(x,432.,533.,39.)*between(-z,544.,599.,26.)
+entry *= smooth(26.,43.,np.hypot(x-origin[0],z-origin[1]))
+entry *= smooth(-2.,-15.,X)*(1.-smooth(474.,486.,x)*smooth(559.,580.,-z))
+upper = between(x,317.,682.,49.)*between(-z,855.,992.,53.)
+upper *= smooth(847.,880.,-z+.17*np.maximum(0.,x-439.))
+# Preserve the raised lip on the inside of the turn. It screens the rig
+# until the outer shoulder opens up and the tread turns back east.
+upper *= smooth(1.,1.7,np.hypot((x-385.)/27.,(z+904.)/37.))
+upper *= 1.-smooth(573.,624.,x)*smooth(934.,979.,-z)
+swath = entry+upper
+# Keep the accepted saddle footprint and lee route, including the edges of
+# the previous blend. Preserve the lookout, camp, transfer and approach.
+u0,v0 = saddle_axes(x,z)
+keep = smooth(-148.,-133.,u0)*smooth(110.,95.,u0+.20*v0)
+keep *= smooth(-136.,-121.,v0)*smooth(74.,59.,v0)
+swath *= (1.-keep)*smooth(24.,50.,tm)*smooth(21.,39.,leg)
+swath *= smooth(12.,27.,d_look)*smooth(10.,21.,d_camp)
+tangent = main_w[719+26]-main_w[717+26]
+shelter = main_w[718+26]+2.5*np.array([-tangent[1],tangent[0]])/np.linalg.norm(tangent)
+swath *= smooth(4.,10.,np.hypot(x-shelter[0],z-shelter[1]))
+swath *= smooth(3.2,9.5,r)
+blend = smooth(411.,481.,x+.17*(z+875.))
+# Calculate derivatives on the source surfaces before clipping their
+# visible extent. The gap between the two windows contains the old saddle.
+slope = np.where(z>-710.,grass,turn+(climb-turn)*blend)
+
+# Align the broad datum over each bench. The correction varies over tens
+# of metres, leaving the surveyed gullies and breaks in slope in place.
+offsets = np.zeros_like(height)
+weights = np.zeros_like(height)
+for k in [24,50,75,430,461,487,514,537,561,588,614,641,665,692,731,752,778,807,844,865]:
+    px,pz = main_w[k+26]
+    i,j = np.rint([px-X0,pz-Z0]).astype(int)
+    area = np.s_[j-58:j+59,i-58:i+59]
+    w = np.maximum(0.,1.-((x[area]-px)**2+(z[area]-pz)**2)/58.**2)**5
+    offsets[area] += w*(y[k+26]-slope[j,i])
+    weights[area] += w
+slope += offsets/(weights+.16)
+slope -= (z>-710.)*smooth(-64.,-24.,X)*(3.1+.7*nr)
+
+# Keep the highest beds exposed. Finer material fans out in hollows
+# below the lip according to the measured gradient and local curvature.
+dz,dx = np.gradient(slope)
+grade = np.hypot(dx,dz)
+hollow = blur(slope,28)-slope
+lip = smooth(.20,.65,grade-.37*hollow+.15*nr)
+channel = smooth(.04,.56,hollow+.18*fr)*smooth(.11,.34,grade)
+joint = fr+.57*nr+.31*gr
+slope += (.17+.8*lip)*(.93*nr+.61*fr+.23*gr)
+slope -= (1.9+.46*nr)*channel+.96*lip*smooth(.06,.37,joint)
+deposit = np.clip(.08+.63*lip+.73*channel+.17*nr+.16*fr+.06*gr,0.,1.)
+# Retain the narrow ledge and avoid a hard crease against the old grid.
+room = np.minimum(23.,.83*np.maximum(.1,r-2.))
+change = swath*room*np.tanh((slope-height)/room)
+# The shallow saddle leading east from the meadow lets the top of the
+# tower appear above the grass. Keep that skyline clear of new hummocks.
+change -= np.maximum(0.,change)*(z>-710.)*smooth(-64.,-39.,X)
+height += change
+stone += swath*(deposit-stone)
+
+# Keep a spur under the last turn. From the cloud lip it masks the feet
+# of the tripod. Walking round its end releases the crossbar, then the base.
+spur = np.hypot((x-668.8)/8., (z+890.6+.52*(x-668.8))/6.5)
+height += (1.-smooth(.07,1.,spur))*smooth(1.97,3.48,r)*(.86+.11*fr)
+
+# West of the wind gap the main divide drops away into a hanging basin.
+# Work in the axes of the DEM, not the normals of the switchbacks. A trace
+# on the opposite spur provides a second horizon seen below the two cairns.
+u0,ac=saddle_axes(x,z)
+along,across=saddle_axes(*main_w[146:427].T)
+outward=-ac-np.interp(u0,along,-across)
+crest_y=np.interp(u0,along,y[146:427])
+belt=between(u0,-61.,80.,38.)
+fall=np.maximum(0.,outward-2.65)
+# The compressed GLO-30 profile controls folds. Narrow debris tongues
+# widen below the joint sets and separate the grassy ribs.
+channel=u0+.31*fall+4.3*np.sin(fall*.049+u0*.019)+1.55*nr+.54*fr
+flow=np.minimum.reduce([abs(channel-k)/width for k,width in
+                         [(-48,4.5),(-17,2.6),(13,3.4),(26,1.9),(45,5.8),(78,3.4),(99,6.3)]])
+fan=(1.-smooth(.23,1.12+.018*fall,flow))*smooth(2.,16.,fall)
+crease=smooth(6.,35.,fall)*(3.3*fan+1.27*nr+.56*fr)
+pitch=.79+.087*np.cos(.085*u0+.04*fall)+.08*np.sin(.194*u0+.076*fall)
+cliff=crest_y-pitch*fall-crease+.34*rough
+# Keep most of the original slope relief beyond the first rock band.
+cliff+=.27*(height-cliff)*smooth(8.,44.,fall)
+cliff-=2.15*smooth(7.,11.,fall+2.3*nr)
+edge=between(u0,-65.,84.,35.)*smooth(2.1,6.3,outward)*(1.-smooth(71.,123.,outward))
+edge*=smooth(1.93,3.35,r)
+height+=edge*(cliff-height)
+debris=np.clip(.105+.14*nr+.16*fr+.09*gr+.83*fan+.36*smooth(.78,.87,pitch),0.,1.)
+stone+=edge*(debris-stone)
+
+# An asymmetric crest on the windward side, with grass between fractured
+# teeth. The lee trail and the view from the lookout keep their own levels.
+caps=np.zeros_like(r)
+for station,size,width,side in [(158,2.4,6.1,4.1),(181,2.05,4.2,4.3),(193,1.2,3.7,3.6),
+        (204,2.61,5.2,5.7),(218,1.67,3.6,4.2),(260,2.35,6.3,4.4),
+        (271,3.4,5.1,5.6),(293,2.67,4.2,4.3),(312,3.68,6.8,6.),(325,2.24,4.8,4.7)]:
+    joint=u0-along[station-120]+.27*outward+fr*.53
+    caps=np.maximum(caps,size*np.exp(-(joint/width)**2-((outward+side)/4.2)**2))
+weight=belt*between(outward,-7.,1.7,7.)*smooth(2.,5.,leg)*smooth(1.87,3.55,dist)
+shoulder_y=crest_y+.16*rough+caps-.19*np.maximum(0.,-outward-4.)
+height+=weight*(shoulder_y-height)
+stone+=weight*(np.clip(.12+.29*caps+.18*fr+.08*nr,.015,.92)-stone)
+
+# A short, weathered platform at the pass gives way directly to scree.
+shelf=(1.-smooth(4.6,10.6,abs(u0)))*(1.-smooth(7.1,15.,-ac))*smooth(1.88,3.1,-ac)
+ramp=np.maximum(0.,-ac-3.65)
+platform=y[266]+.03*rough-.23*ramp-.059*ramp*ramp
+height+=shelf*(platform-height)
+stone+=shelf*(np.clip(.42+.35*nr+.24*fr,0.,1.)-stone)
+
+# A high buttress behind the ridge and its flank descending obliquely
+# into the valley. The two small incised fans leave room for the treeline.
+south=z+787.
+rib=313.-.36*south+6.*np.sin(.058*south)+1.81*nr+.59*fr
+over=x-rib
+top=30.-.47*south+4.5*np.cos(.122*south)+2.1*nr
+slots=abs(np.sin(.091*south-.033*over+.15*nr)+.35*np.sin(.24*south-.15*over))
+fans=1.-smooth(.12,.35+.008*abs(over),slots)
+slope=top-(.61+.055*nr)*abs(over)+.08*over+1.24*rough
+slope-=(.8+.14*abs(over))*fans+4.2*smooth(3.,6.,over+nr*2.)
+wall=between(south,-36.,113.,63.)*smooth(12.,43.,r)*smooth(210.,242.,x)
+wall*=1.-smooth(43.,107.,abs(over))
+wall*=1.-smooth(339.,368.,x)
+rise=np.maximum(0.,slope-height)*wall
+height+=rise
+talus=np.clip(.12+.58*fans+.16*fr+.09*gr+.42*(1.-smooth(1.,13.,abs(over))),.04,.98)
+stone+=smooth(0.,9.,rise)*(talus-stone)
+# At the headwall wind scours individual joints. Lower tongues run diagonally
+# over the folded spur, leaving room between them for grass and stunted fir.
+flank=smooth(3.2,18.,r)*between(south,-37.,100.,63.)*between(x,244.,381.,31.)
+face_weight=wall*smooth(24.5,36.,r)
+strike=south-.68*over+2.7*nr+1.28*fr+3.2*np.sin(.076*over+.043*south)
+rivets=np.minimum.reduce([abs(strike-a)/w for a,w in [(-36.,3.),(-6.,6.1),(17.,2.7),(39.,5.6),(79.,3.4)]])
+fan=1.-smooth(.18,1.2+.008*abs(over),rivets)
+stone+=flank*(np.clip(.064+.82*fan+.1*fr+.18*nr+.074*gr+(.24+.32*fans)*(1.-smooth(1.,14.,abs(over))),0.,1.)-stone)
+height-=flank*(1.-face_weight)*fan*smooth(1.,20.,over)*(1.86+1.32*nr)
+
+# The west face seen across the cairns. Offset buttresses break the crest,
+# with a short scarp on the valley side and longer backs towards the divide.
+# Stay clear of the route and its seeded verge scatter on both branches.
+fault=over+1.27*fr+.47*gr
+bed=south-.39*over+1.82*nr+.72*fr
+crags=np.zeros_like(height)
+for toe,center,span,lift in [(8.,-45.,14.,9.),(16.,-19.,8.,6.),
+        (9.,-6.,15.,12.),(26.,11.,6.,6.),(12.,39.,10.,9.),
+        (5.,55.,6.,4.),(17.,78.,12.,7.),(8.,90.,5.,4.)]:
+    cross=np.abs(bed-center)/span
+    lip=toe-fault-4.8*cross
+    crags=np.maximum(crags,lift*np.clip(1.-cross**1.35,0.,1.)*
+                     smooth(-2.,2.,lip)*(1.-smooth(4.,23.,lip)))
+
+# Each chute has its own head, fall line and runout. Two tributaries
+# converge on the large fan, while the southern one dies in the forest.
+deposits=np.zeros_like(height)
+scour=np.zeros_like(height)
+for head,start,end,drift,width in [(-38.,5.,58.,24.,5.),(-22.,16.,49.,19.,3.),
+        (6.,3.,54.,32.,6.),(26.,-1.,66.,23.,9.),(44.,14.,81.,54.,6.8),
+        (61.,4.,37.,15.,3.),(93.,1.,45.,25.,5.)]:
+    t=np.clip((over-start)/(end-start),0.,1.)
+    gap=south-head-drift*t*(1.32-.32*t)+2.35*nr+1.06*fr+.32*gr
+    spread=width*(.28+1.37*t)
+    tongue=(1.-smooth(.52,1.21,abs(gap)/spread))*between(over,start,end,7.)
+    tongue*=1.-smooth(.66,1.25,t+.21*nr+.18*fr)
+    deposits=np.maximum(deposits,tongue)
+    scour=np.maximum(scour,tongue*(1.-t))
+ledge=crags*(.93+.14*fr+.08*gr)
+height+=face_weight*(ledge-3.2*scour+.58*fr+.27*gr)
+debris=np.maximum(.9*deposits,.81*smooth(.5,3.7,ledge))
+stone+=face_weight*(np.clip(.07+debris+.11*fr+.14*nr+.13*gr,0.,1.)-stone)
+
+
+# The shoulder above the approach ends in a broken spur. Its oblique ribs
+# stand clear of the opening sightline to the weather rig.
+back=z+633.
+strike=x-(452.+.35*back+1.78*nr+.83*fr)
+ridge=np.interp(back,[-45.,-34.,-29.,-20.,-6.,1.,9.,16.,22.,32.,41.],
+                [-12.,-3.,5.,6.,16.,15.,21.,19.,22.,11.,-5.])
+crown=ridge-.72*abs(strike)+.15*strike
+slots=strike-.43*back+2.4*nr+.51*fr
+joints=np.minimum.reduce([abs(slots-a)/w for a,w in [(-21.,5.),(-11.,2.),(3.,2.7),(14.,3.2)]])
+split=1.-smooth(.11,1.43,joints)
+tor=crown-3.*split+1.16*rough
+room=np.maximum(.01,r-2.25)*.89
+gain=room*np.tanh(np.maximum(0.,tor-height)/room)*smooth(2.5,8.,r)
+gain*=between(back,-27.,30.,18.)*between(strike,-23.,25.,17.)
+height+=gain
+stone+=smooth(.4,6.,gain)*(np.clip(.32+.43*split+.17*fr+.32*nr,0.,.96)-stone)
 
 def emit():
     with open(out/'relief.bin','wb') as fh:

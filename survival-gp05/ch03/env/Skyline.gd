@@ -1,7 +1,9 @@
 extends Node3D
+const Daylight=preload("res://surfaces/Daylight.gd")
 var field_tex: Texture2D
 var range_mat:=ShaderMaterial.new();
 var terrain: ShaderMaterial
+var preview_terrain:ShaderMaterial
 var sky_mat := ShaderMaterial.new()
 var rain_mat := ShaderMaterial.new()
 var spray := MultiMeshInstance3D.new()
@@ -13,6 +15,10 @@ var phase := 0.
 var wet := .13
 var drift := 0.
 var grass:=ShaderMaterial.new()
+var underfoot:ShaderMaterial
+# Near and distant firs keep their own needle colours outside winter.
+var fir_tints:Dictionary[ShaderMaterial,float]={}
+var masonry:=preload("res://surfaces/DryStone.gd").material()
 var rock:=ShaderMaterial.new()
 var front:=ShaderMaterial.new()
 var veil:=MeshInstance3D.new()
@@ -20,6 +26,11 @@ var march:=0.
 var exposure:=0.
 var visible_distance:=1100.
 var cloud_active:=false
+var station_center:=Vector2.ZERO
+
+func fir_material(mat:ShaderMaterial,tint:float)->void:
+	fir_tints[mat]=tint
+	mat.set_shader_parameter("season_tint",1. if Scenario.trail.season==2 else tint)
 
 func surface(stage)->ShaderMaterial:
 	var bytes:=FileAccess.get_file_as_bytes("res://ch03/env/field.bin")
@@ -28,13 +39,21 @@ func surface(stage)->ShaderMaterial:
 	var noise:=Image.create_from_data(512,512,false,Image.FORMAT_RGBA8,bytes)
 	noise.generate_mipmaps()
 	field_tex=ImageTexture.create_from_image(noise)
-	terrain=ShaderMaterial.new()
-	terrain.shader=preload("res://ch03/env/ground.gdshader")
-	terrain.set_shader_parameter("field",field_tex)
+	terrain=alpine_material(field_tex)
+	return terrain
+
+static func alpine_material(field:Texture2D)->ShaderMaterial:
+	var terrain:=ShaderMaterial.new()
+	# The chapter 2 preview and the walkable ridge must select the same shader.
+	var compact:=OS.has_feature("android") or ("--touch-test" in OS.get_cmdline_user_args() and RenderingServer.get_current_rendering_method()=="gl_compatibility")
+	terrain.shader=preload("res://mobile/Highland.gdshader") if compact else preload("res://ch03/env/ground.gdshader")
+	terrain.set_shader_parameter("field",field)
 	terrain.set_shader_parameter("trail_color",preload("res://surfaces/rocky_trail_02_Diffuse.jpg"))
+	terrain.set_shader_parameter("broken_rock",preload("res://surfaces/lichen_rock_Diffuse.jpg"))
+	terrain.set_shader_parameter("alpine_color",preload("res://surfaces/aerial_grass_rock_Diffuse.jpg"))
+	if compact:return terrain
 	terrain.set_shader_parameter("trail_arm",preload("res://surfaces/rocky_trail_02_arm.jpg"))
 	terrain.set_shader_parameter("trail_norm",preload("res://surfaces/rocky_trail_02_nor_gl.jpg"))
-	terrain.set_shader_parameter("alpine_color",preload("res://surfaces/aerial_grass_rock_Diffuse.jpg"))
 	terrain.set_shader_parameter("alpine_arm",preload("res://surfaces/aerial_grass_rock_arm.jpg"))
 	terrain.set_shader_parameter("alpine_norm",preload("res://surfaces/aerial_grass_rock_nor_gl.jpg"))
 	terrain.set_shader_parameter("range_color",preload("res://surfaces/rocky_terrain_02_Diffuse.jpg"))
@@ -42,6 +61,8 @@ func surface(stage)->ShaderMaterial:
 
 func build(stage)->void:
 	name="Tianji"
+	if stage.has_method("shelter") and stage.routes.nodes.has("station"):
+		station_center=stage.routes.nodes.station
 	world=stage.world
 	sun=stage.sun
 	player=stage.player
@@ -72,6 +93,7 @@ func build(stage)->void:
 	sun.shadow_bias=.045
 	sun.shadow_normal_bias=1.45
 	sun.directional_shadow_blend_splits=true
+	Daylight.configure(world,sun)
 	add_child(sun)
 	rain_mat.shader=preload("res://ch03/env/rain.gdshader")
 	var drop:=QuadMesh.new()
@@ -106,7 +128,6 @@ func build(stage)->void:
 	veil.extra_cull_margin=16384.
 	veil.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(veil)
-	flow(0.,0.,-.1,0.)
 
 func pick(index:int)->void:
 	mode=clampi(index,0,3)
@@ -128,58 +149,56 @@ func flow(dt:float,wind:float,frost:float,bank_gain:float,sample:Dictionary={})-
 	var mist:=1. if mode==2 else maxf(0.,frost)
 	var rain:=1. if mode==3 else 0.
 	var density:float=[.19,.81,.79,1.][mode]
-	var night:=false
-	var ice:=false
+	var darkness:=0.
+	var ice:=0.
 	if not sample.is_empty():
 		var w:=str(sample.get("id","clear"))
 		rain=float(sample.get("rain",0.))
 		mist=maxf(frost,clampf((65.-float(sample.get("regional_visibility",120.)))/60.,0.,.89))
 		density=clampf(float(sample.get("sky_density",.21)),.18,1.)
-		night=bool(sample.get("night",false))
-		ice=w=="snow"
-	wet=move_toward(wet,.13 + rain*.87,dt*.033)
-	var gust:=(.26+.88*wind+.27*rain+.22*mist)*(1.+.20*sin(phase*1.5)+.11*sin(phase*3.8))
+		darkness=float(sample.get("darkness",float(sample.get("night",false))))
+		ice=float(sample.get("snowfall",float(w=="snow")))
+	wet=Daylight.surface_wetness(wet,rain,density,dt)
+	var gust:=Daylight.ridge_gust(phase,wind,rain,mist)
 	drift+=dt*gust*3.1
 	var state:=Vector4(density,wet,gust,drift)
 	# A low evening sun tints the granite and the top of the cloud deck.
-	var minutes:=float(Scenario.core.state.get("world_minutes",660.)) if Scenario.enabled() else 660.
-	var dusk:=smoothstep(970.,1062.,minutes)*(1.-smoothstep(1078.,1110.,minutes))*(1.-rain)
+	var dusk:=Daylight.evening(rain,Scenario.core.state.get("world_minutes",660.) if Scenario.enabled() else 660.)
 	sun.rotation_degrees=Vector3(lerpf(-25.,-6.,dusk),39.,0.)
 	sky_mat.set_shader_parameter("dusk",dusk)
 	sky_mat.set_shader_parameter("cloud_eye",player.position+Vector3.UP*1.65)
-	for mat in [terrain,sky_mat,grass,rock,range_mat]:
+	for mat in [terrain,sky_mat,grass,rock,range_mat,masonry,preview_terrain,underfoot]:
+		if not mat:continue
 		mat.set_shader_parameter("sun_dir",sun.basis.z)
 		mat.set_shader_parameter("weather_state",state)
 		mat.set_shader_parameter("bank",maxf(mist*.19,white))
 	spray.position=player.position+Vector3.UP*1.65
-	spray.visible=rain>.01
+	spray.visible=rain>.001
 	if spray.visible:
 		rain_mat.set_shader_parameter("weather_state",state)
 		rain_mat.set_shader_parameter("rainfall",rain)
-		rain_mat.set_shader_parameter("snowfall",1. if ice else 0.)
-	world.fog_sky_affect=lerpf(.014+.29*rain+.27*mist,1.,white)
-	var clear:=1.-smoothstep(.21,.74,maxf(density,mist))
-	world.fog_density=.00081+.00012*clear+.00084*density+(.014*float(mode==2) if sample.is_empty() else .008*mist)+.003*rain
-	world.fog_light_color=Color("c7d9ec").lerp(Color("9cb3cb"),density).lerp(Color("ced7e3"),mist).lerp(Color("738ca5"),rain)
-	# Match the unlit mountain backdrop without a second fullscreen pass.
-	world.fog_density+=.092*white
-	world.fog_light_color=world.fog_light_color.lerp(Color("bfd4e7"),white)
-	sun.light_color=Color("ffdcaa").lerp(Color("dae5ff"),density).lerp(Color("ffdfaf"),clear)
-	sun.light_energy=1.91-1.29*density-.16*rain-.58*mist+1.10*clear
-	world.ambient_light_energy=.71+.22*density-.18*rain+.07*clear
-	world.ambient_light_color=Color("9bb8de").lerp(Color("bfccde"),density).lerp(Color("96b5e7"),clear)
-	sun.light_color=sun.light_color.lerp(Color("ffb376"),dusk)
-	world.fog_light_color=world.fog_light_color.lerp(Color("e5b7a6"),.46*dusk)
-	world.ambient_light_energy*=1.-.31*dusk
-	if night:
-		sun.light_energy*=.13
-		world.ambient_light_energy*=.35
-		world.ambient_light_color=Color("718ba3")
+		rain_mat.set_shader_parameter("snowfall",ice)
+	var manual_fog:=.014*float(mode==2) if sample.is_empty() else -1.
+	Daylight.ridge_light(world,sun,density,mist,rain,white,dusk,darkness,1.,manual_fog)
+	# The old station sits just inside the treeline. Blend towards the cooler
+	# skylight beneath the crowns without changing the weather or visibility HUD.
+	if station_center!=Vector2.ZERO:
+		var here:=Vector2(player.position.x,player.position.z)
+		var wood:=1.-smoothstep(54.,104.,here.distance_to(station_center))
+		world.ambient_light_energy*=1.-.19*wood
+		world.ambient_light_color=world.ambient_light_color.lerp(Color("bccbd3"),.31*wood*(1.-darkness))
+		sun.light_energy*=1.-.13*wood
+		world.fog_density+=.0016*wood*(1.-white)
+		world.fog_light_color=world.fog_light_color.lerp(Color("adbfce"),.36*wood*(1.-darkness))
+	if preview_terrain:
+		var haze_color:=world.fog_light_color.srgb_to_linear()*world.fog_light_energy
+		preview_terrain.set_shader_parameter("valley_fog",Vector4(haze_color.r,haze_color.g,haze_color.b,world.fog_density))
 	# The existing depth pass also draws low orographic clouds in daylight.
-	var deck:=(1.-smoothstep(.16,.62,white))*(1.-rain) if not night else 0.
+	var deck:=(1.-smoothstep(.16,.62,white))*(1.-.87*rain)*(1.-darkness)
+	var layer:=lerpf(density,float(sample.get("low_clouds",density)),.38)
 	veil.visible=frost>.0001 or bank_gain>.001 or deck>.001
 	visible_distance=4.87/maxf(.0036,frost)
 	if veil.visible:
 		front.set_shader_parameter("front",Vector4(bank_gain,bank_gain,visible_distance,drift))
-		front.set_shader_parameter("deck",Vector3(density,deck,dusk))
-		front.set_shader_parameter("squall",1. if frost>.0001 else 0.)
+		front.set_shader_parameter("deck",Vector3(layer,deck,dusk))
+		front.set_shader_parameter("squall",smoothstep(0.,.05,frost))

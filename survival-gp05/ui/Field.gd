@@ -24,7 +24,7 @@ const DANGER=Color("eb6148")
 const COLD_BLUE=Color("7ec8f2")
 
 const CATEGORIES=["全部","穿着","宿营","器材","餐食","饮品","药品"]
-const GROUPS=[[],["shell","fake_shell","hiking_poncho","disposable_poncho","fleece","down","beanie","gloves","gaiters","buff_gaiter","sunglasses"],["tent","sleeping_bag","pad","sit_pad","blanket"],["poles","knee_brace","crampons","headlamp","paper_map","power_bank","cheap_power_bank","stove_kit","water_filter","pack_cover","lnt_bag","whistle","cut_toothbrush","pocket_camera","folding_umbrella","camp_chair","bike"],["hotpot","instant_noodles","freeze_dried_rice","seaweed_soup","bar","snickers","biscuit","naan","jerky","egg_sausage","zhacai","trail_mix","cherry_tomatoes","watermelon","latiao","white_rabbit","laoganma","energy_gel","toothpaste"],["water","maidong","pocari","cola","redbull","thermos","instant_coffee"],["first_aid","splint","baiyao_spray","bandage_kit","oxygen_can","altitude_med","cold_med","fever_patch","huoxiang","painkiller","glucose","electrolyte","fengyoujing","warmer","foot_warmer","wool_socks","blister_plaster"]]
+const GROUPS=[[],["shell","fake_shell","hiking_poncho","disposable_poncho","fleece","down","beanie","gloves","gaiters","buff_gaiter","sunglasses"],["tent","sleeping_bag","pad","sit_pad","blanket"],["poles","knee_brace","crampons","headlamp","paper_map","wild_track","power_bank","cheap_power_bank","stove_kit","water_filter","pack_cover","lnt_bag","whistle","cut_toothbrush","pocket_camera","folding_umbrella","camp_chair","bike"],["hotpot","instant_noodles","freeze_dried_rice","seaweed_soup","bar","snickers","biscuit","naan","jerky","egg_sausage","zhacai","trail_mix","cherry_tomatoes","watermelon","latiao","white_rabbit","laoganma","energy_gel","toothpaste"],["water","maidong","pocari","cola","redbull","thermos","instant_coffee"],["first_aid","splint","baiyao_spray","bandage_kit","oxygen_can","altitude_med","cold_med","fever_patch","huoxiang","painkiller","glucose","electrolyte","fengyoujing","warmer","foot_warmer","wool_socks","blister_plaster"]]
 const WEAR_SLOTS_UI=[
 	["head","头部",24,120,308,118],
 	["outer","外层",24,232,256,222],
@@ -77,13 +77,14 @@ const NOTES={
 	"first_aid":"红色防水尼龙拉链急救包，里面规整塞着碘伏棉片、无菌纱布、三角巾和剪刀，进山图个有备无患。",
 	"baiyao_spray":"居家运动常备的经典红白瓶跌打气雾剂，喷出来凉丝丝的带一股浓重草药香，脚踝磕碰扭到时先应个急。",
 	"bandage_kit":"肉色自粘弹性绷带配几片防水创可贴，手一扯就能绕紧固定，走山路蹭破皮或护住脚踝都很趁手。",
-	"painkiller":"药店常备的布洛芬缓释胶囊，铝塑板里一颗颗琥珀色软胶囊，高海拔吹风头痛或膝盖隐隐作痛时吞上一粒。",
-	"altitude_med":"川藏青藏线驴友常备的绿盒高原安草本胶囊，打开有一股淡淡红景天味，上高海拔前图个踏实。",
+	"painkiller":"游戏内暂时减轻疼痛. 中度扭伤可短时慢跑或骑车, 强行发力仍会损失生命并加重伤势. 重伤无法靠止痛恢复承重.",
+	"altitude_med":"绿盒高原安胶囊. 在游戏中服用后配合休整, 高反会逐渐缓解. 继续冲坡仍可能加重.",
 	"warmer":"撕开背胶就能贴在内衣上的自发热暖宝宝，几分钟后稳稳散出48°C暖意，大风天贴后腰和手机背面都合适。",
 	"foot_warmer":"鞋垫形状的足底专用暖脚贴，薄薄一片塞进徒步鞋里不硌脚，踩雪走湿路时脚趾头不至于冻木。",
 	"wool_socks":"厚实罗纹美利奴羊毛中筒徒步袜，毛圈蓬松柔软，脚被雨水泡得冰凉时换上一双干袜子简直像重生。",
 	"blister_plaster":"小青盒里装着的透明水胶体防磨贴，柔韧贴合脚后跟，走长距离碎石路时能把磨红的地方温柔护住。",
 	"power_bank":"黑橙三防胶壳户外大容量充电宝，自带短款编织快充线，天冷掉电快的时候它是手机最后的续命稻草。",
+	"wild_track":"网友上传的前三章捷径, 手机地图上显示紫色虚线. 未经核实, 请对照橙标.",
 	"paper_map":"防泼水泰维克材质折页等高线地图，配一块透明底板指北针，就算手机彻底冻关机也能靠山脊线辨明方向。",
 	"cold_med":"家常小药盒里的999感冒灵颗粒，冲一包喝下去浑身发暖，淋雨受凉初感发冷时能尽快压住风寒。",
 	"fever_patch":"清凉凝胶退热贴，额头高热发烧时贴上一片稳住体表不适，还能减少高烧带来的额外掉水与疲惫。",
@@ -114,6 +115,7 @@ const NOTES={
 }
 
 var ui:CanvasLayer
+var handheld:Variant
 var data:Dictionary
 var picked:="shell"
 var group:=0
@@ -143,10 +145,13 @@ var stage:SubViewport
 var camera:Camera3D
 var zoom:=false
 var anim_t:=0.
+var hr_phase:=0.
 var hud_refresh_acc:=0.
 
 func _ready()->void:
+	handheld=get_node_or_null("/root/Scenario/Handheld")
 	mouse_filter=MOUSE_FILTER_IGNORE
+	texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	for f in [normal,bold]:
 		f.font_names=["Noto Sans SC","MiSans","DengXian","Microsoft YaHei UI","Arial"]
 		f.antialiasing=TextServer.FONT_ANTIALIASING_GRAY
@@ -160,21 +165,109 @@ func _ready()->void:
 	mono.font_weight=600
 	mono_bold.font_weight=700
 	size=field_size
+	load_display()
 	get_viewport().size_changed.connect(layout)
 	layout()
 
 func _process(delta:float)->void:
 	if section!="hud":return
 	anim_t+=delta
+	var st:Dictionary=data.get("state",{}) if data is Dictionary else {}
+	var hr_bpm:=clampf(float(st.get("hr",72.)),50.,190.)
+	hr_phase=fposmod(hr_phase+delta*hr_bpm/60.,600.)
 	hud_refresh_acc+=delta
-	if hud_refresh_acc>=.05:
+	if hud_refresh_acc>=.033:
 		hud_refresh_acc=0.
 		queue_redraw()
+
+# Desktop preferences live separately from the expedition and audio controls.
+const DISPLAY_PATH:="user://display.cfg"
+const TEXT_MODES:=["自动","标准","大","特大"]
+var desktop:=false
+var text_mode:=0
+var text_gain:=0.
+var target_height:=0
+var other_height:=0
+var fullscreen:=false
+var windowed_size:=Vector2i.ZERO
+
+func load_display()->void:
+	desktop=OS.get_name()=="Windows" and handheld==null and DisplayServer.get_name()!="headless"
+	if not desktop:return
+	var cfg:=ConfigFile.new()
+	var win:=get_window()
+	if windowed_size==Vector2i.ZERO:windowed_size=win.size
+	if cfg.load(DISPLAY_PATH)==OK:
+		text_mode=clampi(int(cfg.get_value("pc","text",0)),0,TEXT_MODES.size()-1)
+		target_height=maxi(0,int(cfg.get_value("pc","height",0)))
+		other_height=maxi(0,int(cfg.get_value("pc","other_height",0)))
+		fullscreen=bool(cfg.get_value("pc","fullscreen",false))
+		apply_display()
+	elif not Rect2i(Vector2i.ZERO,DisplayServer.screen_get_usable_rect(win.current_screen).size).encloses(Rect2i(Vector2i.ZERO,win.size+Vector2i(24,48))):
+		apply_display()
+	if not win.dpi_changed.is_connected(layout):win.dpi_changed.connect(layout)
+
+func display_sizes()->Array[int]:
+	var sizes:Array[int]=[0]
+	var screen_id:=get_window().current_screen
+	var limit:=DisplayServer.screen_get_size(screen_id)
+	if not fullscreen:limit=DisplayServer.screen_get_usable_rect(screen_id).size-Vector2i(24,48)
+	for height:int in [540,600,720,768,900,1080,1200,1440,1600,1800,2160]:
+		if height<=limit.y and (fullscreen or roundi(height*16./9.)<=limit.x):sizes.append(height)
+	return sizes
+
+func apply_display()->void:
+	var win:=get_window()
+	var screen_id:=win.current_screen
+	var area:=DisplayServer.screen_get_usable_rect(screen_id)
+	var limit:=DisplayServer.screen_get_size(screen_id)
+	if not target_height in display_sizes():target_height=0
+	if fullscreen:
+		win.mode=Window.MODE_FULLSCREEN
+		win.scaling_3d_scale=1. if target_height==0 else clampf(float(target_height)/limit.y,.25,1.)
+	else:
+		win.mode=Window.MODE_WINDOWED
+		win.scaling_3d_scale=1.
+		var available:=area.size-Vector2i(24,48)
+		var target:=windowed_size if target_height==0 else Vector2i(roundi(target_height*16./9.),target_height)
+		win.size=Vector2i(Vector2(target)*minf(1.,minf(float(available.x)/target.x,float(available.y)/target.y)))
+		win.position=area.position+(area.size-win.size)/2
+	layout()
+
+func change_display(op:String)->void:
+	if not desktop:return
+	if op=="font":
+		text_mode=(text_mode+1)%TEXT_MODES.size()
+		layout()
+	else:
+		if op=="fullscreen":
+			fullscreen=not fullscreen
+			var previous:=target_height
+			target_height=other_height
+			other_height=previous
+		else:
+			var sizes:=display_sizes()
+			target_height=sizes[(sizes.find(target_height)+1)%sizes.size()]
+		apply_display()
+	var cfg:=ConfigFile.new()
+	cfg.set_value("pc","fullscreen",fullscreen)
+	cfg.set_value("pc","height",target_height)
+	cfg.set_value("pc","other_height",other_height)
+	cfg.set_value("pc","text",text_mode)
+	if cfg.save(DISPLAY_PATH)!=OK:push_warning("无法保存显示设置")
+
+func text_size(pt:int)->int:
+	if pt>=24 or text_gain<=0.:return pt
+	return pt+roundi(text_gain*minf(5.,(24.-pt)*.55))
 
 func layout()->void:
 	var extent:=get_viewport_rect().size
 	var k:=minf(extent.x/1600.,extent.y/900.)
 	if k<=0.:return
+	if desktop:
+		var dpi:=DisplayServer.screen_get_dpi(get_window().current_screen)
+		var automatic:=clampf(maxf((1.22-k)*2.,(dpi-96.)/66.),.32,1.)
+		text_gain=[automatic,0.,.65,1.][text_mode]
 	scale=Vector2.ONE*k
 	position=(extent-size*k)*.5
 	pad=position/k
@@ -191,6 +284,7 @@ func update_state(model:Dictionary)->void:
 
 func listing()->Array:
 	var result:Array=[]
+	if ui.phase=="play" and group in [0,3] and data.inventory.has("phone"):result.append("phone")
 	for i in range(1,GROUPS.size()):
 		if group!=0 and i!=group:continue
 		for id:String in GROUPS[i]:
@@ -202,8 +296,9 @@ func set_screen(mode:String)->void:
 	section=mode
 	pending=""; hover=""; focus_key=""; hits.clear(); group=0; page=0; timed_note=""
 	picked="water" if mode=="bag" else "shell"
+	if (mode=="prep" or (mode=="bag" and ui.view.inventory.has("bike"))) and not images.has("bike"):
+		images.bike=preload("res://characters/MountainBike.gd").thumbnail(self)
 	if mode=="prep":
-		if not images.has("bike"):images.bike=preload("res://characters/MountainBike.gd").thumbnail(self)
 		stage=ui.studio(self)
 		camera=stage.get_camera_3d()
 		compose()
@@ -265,14 +360,20 @@ func topo_lines(area:Rect2,col:Color)->void:
 			pts.append(Vector2(px,py))
 		draw_polyline(pts,col,1.,true)
 
-func label(x:float,y:float,txt:String,pt:int=18,col:Color=IV,align:int=0,strong:bool=false,shadow:bool=false)->void:
+func label(x:float,y:float,txt:String,pt:int=18,col:Color=IV,align:int=0,strong:bool=false,shadow:bool=false,max_width:=0.)->void:
+	if handheld!=null:txt=handheld.label(txt)
+	pt=text_size(pt)
 	var f:=bold if strong else normal
+	if max_width>0.:
+		while pt>11 and f.get_string_size(txt,0,-1,pt).x>max_width:pt-=1
 	var offset:=f.get_string_size(txt,0,-1,pt).x*align*.5
 	var p:=Vector2(roundf(x-offset),roundf(y+(f.get_ascent(pt)-f.get_descent(pt))*.5))
 	if shadow:draw_string_outline(f,p,txt,0,-1,pt,4,Color("09161999"))
 	draw_string(f,p,txt,0,-1,pt,col)
 
 func mlabel(x:float,y:float,txt:String,pt:int=18,col:Color=IV,align:int=0,strong:bool=false,shadow:bool=false)->void:
+	if handheld!=null:txt=handheld.label(txt)
+	pt=text_size(pt)
 	var f:=mono_bold if strong else mono
 	var offset:=f.get_string_size(txt,0,-1,pt).x*align*.5
 	var p:=Vector2(roundf(x-offset),roundf(y+(f.get_ascent(pt)-f.get_descent(pt))*.5))
@@ -280,10 +381,12 @@ func mlabel(x:float,y:float,txt:String,pt:int=18,col:Color=IV,align:int=0,strong
 	draw_string(f,p,txt,0,-1,pt,col)
 
 func slabel(x:float,y:float,txt:String,pt:int=24,col:Color=IV,align:int=0,shadow:bool=true)->void:
-	var offset:=serif.get_string_size(txt,0,-1,pt).x*align*.5
-	var p:=Vector2(roundf(x-offset),roundf(y+(serif.get_ascent(pt)-serif.get_descent(pt))*.5))
-	if shadow:draw_string_outline(serif,p,txt,0,-1,pt,5,Color("060d10b4"))
-	draw_string(serif,p,txt,0,-1,pt,col)
+	pt=text_size(pt)
+	var face:Font=handheld.panel.heading if handheld!=null else serif
+	var offset:=face.get_string_size(txt,0,-1,pt).x*align*.5
+	var p:=Vector2(roundf(x-offset),roundf(y+(face.get_ascent(pt)-face.get_descent(pt))*.5))
+	if shadow:draw_string_outline(face,p,txt,0,-1,pt,5,Color("060d10b4"))
+	draw_string(face,p,txt,0,-1,pt,col)
 
 func ui_tex(id:String)->Texture2D:
 	if not ui_assets.has(id):ui_assets[id]=load("res://ui/assets/"+id+".png")
@@ -306,10 +409,11 @@ func brush_action(x:float,y:float,w:float,h:float,txt:String,key:String,primary:
 func wrap_label(x:float,y:float,max_w:float,txt:String,pt:int=14,col:Color=SOFT,line_h:float=20.)->void:
 	var cur:=""
 	var row:=0
+	line_h=maxf(line_h,text_size(pt)+2.)
 	for idx in txt.length():
 		var ch:=txt.substr(idx,1)
 		var is_punct:=ch in ["，","。","、","；","：","！","？",".",",","!","?",")","）"]
-		if ch=="\n" or (not cur.is_empty() and not is_punct and normal.get_string_size(cur+ch,0,-1,pt).x>max_w):
+		if ch=="\n" or (not cur.is_empty() and not is_punct and normal.get_string_size(cur+ch,0,-1,text_size(pt)).x>max_w):
 			label(x,y+float(row)*line_h,cur,pt,col)
 			row+=1
 			cur="" if ch=="\n" else ch
@@ -318,7 +422,7 @@ func wrap_label(x:float,y:float,max_w:float,txt:String,pt:int=14,col:Color=SOFT,
 	if not cur.is_empty():label(x,y+float(row)*line_h,cur,pt,col)
 
 func pill(x:float,y:float,txt:String,bg_col:Color,fg_col:Color,pt:int=13)->float:
-	var tw:=normal.get_string_size(txt,0,-1,pt).x
+	var tw:=normal.get_string_size(txt,0,-1,text_size(pt)).x
 	var pw:=tw+18.
 	rect(x,y-13.,pw,26.,bg_col,4)
 	rect(x,y-13.,pw,26.,Color(fg_col,.35),4,1)
@@ -326,7 +430,7 @@ func pill(x:float,y:float,txt:String,bg_col:Color,fg_col:Color,pt:int=13)->float
 	return pw
 
 func keycap(x:float,y:float,txt:String,pt:int=12)->float:
-	var tw:=mono_bold.get_string_size(txt,0,-1,pt).x
+	var tw:=mono_bold.get_string_size(txt,0,-1,text_size(pt)).x
 	var kw:=maxf(26.,tw+15.)
 	rect(x,y-12.,kw,24.,Color("0a141778"),3)
 	rect(x,y-12.,kw,24.,Color("f3efe244"),3,1)
@@ -359,7 +463,42 @@ func gradient(b:Rect2,a:Color,z:Color,horizontal:bool=false)->void:
 	draw_polygon(PackedVector2Array([p,Vector2(q.x,p.y),q,Vector2(p.x,q.y)]),PackedColorArray([a,z if horizontal else a,z,a if horizontal else z]))
 
 func icon(id:String,x:float,y:float,side:float,alpha:float=1.)->void:
-	if not images.has(id):images[id]=load("res://art/"+id+".png")
+	if id=="phone":
+		var k:=side/100.
+		var s:Dictionary=data.state
+		rect(x-24*k,y-46*k,53*k,97*k,Color("00000085"),8*k)
+		rect(x-26*k,y-49*k,52*k,97*k,Color("536067"),8*k)
+		rect(x-25*k,y-48*k,50*k,95*k,Color("090e13"),8*k)
+		rect(x-22*k,y-44*k,44*k,86*k,Color("193840") if s.battery>0. else Color("10171c"),5*k)
+		if s.battery>0.:
+			for i in 4:
+				var a:=Vector2(x-22*k,y+(26.-i*12.)*k)
+				line(a.x,a.y,a.x+44*k,a.y-15*k,Color("426462"),k)
+			mount(x-17*k,y-10*k,.67*k,OCHRE)
+			rect(x-15*k,y+23*k,30*k,4*k,TACT_BORDER,k)
+			rect(x-15*k,y+23*k,s.battery*.30*k,4*k,MINT if s.battery>15. else VERM,k)
+		elif s.phone_frozen:
+			for i in 6:
+				var ray:=Vector2.UP.rotated(i*TAU/6.)
+				var center:=Vector2(x,y)
+				draw_line(center,center+ray*14.*k,COLD_BLUE,1.6*k,true)
+				for sign_dir in [-1.,1.]:
+					draw_line(center+ray*8.*k,center+ray*11.5*k+ray.orthogonal()*sign_dir*3.5*k,COLD_BLUE,1.6*k,true)
+		else:
+			rect(x-11*k,y-5*k,20*k,10*k,VERM,1.5*k,1.5*k)
+			rect(x+10*k,y-2*k,2*k,4*k,VERM,k)
+		rect(x-7*k,y-45*k,14*k,4*k,Color("080d12"),2*k)
+		rect(x-6*k,y+43*k,12*k,1.5*k,SOFT,k)
+		return
+	if id=="wild_track":
+		icon("paper_map",x,y,side,alpha)
+		var purple:=Color(.68,.38,1.,alpha)
+		var a:=Vector2(x-side*.25,y+side*.24)
+		var b:=Vector2(x+side*.23,y-side*.21)
+		draw_dashed_line(a,b,purple,side*.06,side*.105,true,true)
+		draw_circle(b,side*.075,purple)
+		return
+	if not images.has(id):images[id]=preload("res://ui/ItemIcons.gd").texture(id)
 	var b:=Rect2(x-side*.5,y-side*.5,side,side)
 	draw_texture_rect(images[id],Rect2(b.position+Vector2(2,4),b.size),false,Color(0,0,0,.42*alpha))
 	draw_texture_rect(images[id],b,false,Color(1,1,1,alpha))
@@ -410,7 +549,9 @@ func status_badges(id:String,in_shop:bool)->Array:
 	var w:Dictionary=data.get("weather",{})
 	var s:Dictionary=data.get("state",{})
 	var buffs:Dictionary=s.get("buffs",{})
-	var air:=float(w.get("temperature",4.))-(2. if bool(s.get("night",false)) else 0.)
+	var air:=float(w.get("air_temperature",4.))
+	if id=="phone":
+		out.append(["低温保护" if s.phone_frozen else ("无电" if s.battery<=0. else "电量 %d%%"%ceili(s.battery)),COLD_BLUE if s.phone_frozen else (AMBER if s.battery<=15. else MINT)])
 	if e.has("freeze_temp"):
 		if not in_shop and air<float(e.freeze_temp) and float(buffs.get("warmer",0.))<=0.:
 			out.append(["已冻硬",COLD_BLUE])
@@ -489,7 +630,7 @@ func grid(shop:bool)->void:
 			mlabel(x+10,y+14,"¥%d"%int(item.price),13,AMBER if sel else IV,0,true)
 			mlabel(x+cw-10,y+14,"%.2fkg"%float(item.weight_kg),12,SOFT,2)
 		else:
-			mlabel(x+cw-10,y+15,"%.2fkg"%float(item.weight_kg),12,SOFT,2)
+			mlabel(x+cw-10,y+15,"随身" if id=="phone" else "%.2fkg"%float(item.weight_kg),12,SOFT,2)
 		icon(id,cx,y+(62. if shop else 80.),78. if shop else 94.)
 		if count>0:
 			if worn:
@@ -504,7 +645,7 @@ func grid(shop:bool)->void:
 		if not badges.is_empty():
 			var bcol:Color=badges[0][1]
 			rect(x+8,y+(86. if shop else 132.),6,6,bcol,3)
-		label(cx,y+(114. if shop else 150.),item_name(id),15,IV,1,true)
+		label(cx,y+(114. if shop else 150.),item_name(id),15,IV,1,true,false,cw-10.)
 		if not shop and not badges.is_empty():
 			label(cx,y+171.,str(badges[0][0]),12,badges[0][1],1,true)
 	if total_pages>1:
@@ -597,38 +738,40 @@ func paper_doll_slot(x:float,y:float,w:float,h:float,slot_key:String,slot_label:
 	else:
 		label(x+w*.5,y+h*.5+6.,"未装备",12,MUTED,1)
 
+const CROSSING_PROFILE=[1480,2333,2733,3231,3105,3697,3600,3430,3370,3550,3740,3150,2600,1700]
+
 func approach()->void:
+	var sim:Variant=get_node("/root/Scenario")
+	var distance_range:="全程 %.2f-%.2f km"%[(3870.+sim.DESCENT)/1000.,(4180.+sim.DESCENT+sim.DETOUR)/1000.]
 	if section=="title":
 		# Direction A+B: Zero boxes — atmospheric dawn vignette letting live Qinling forest breathe
 		gradient(Rect2(-pad.x,-pad.y,860+pad.x,900+pad.y*2.),Color("060d10ee"),Color("060d1000"),true)
 		gradient(Rect2(-pad.x,610,1600+pad.x*2.,290+pad.y),Color("060d1000"),Color("060d10e4"))
 		draw_texture_rect(ui_tex("qinling_crest"),Rect2(64,42,46,46),false)
 		slabel(122,65,"秦岭",20,IV,0,true)
-		mlabel(1532,65,"单人试玩   ·   GP 05",13,Color(PARCH,.74),2,false,true)
+		mlabel(1532,65,"单人穿越   /   "+distance_range,13,Color(PARCH,.74),2,false,true)
 
 		# Carved serif title wordmark + vermilion seal + hairline rule
 		draw_texture_rect(ui_tex("title_wordmark"),Rect2(58,184,486,112),false)
 		draw_texture_rect(ui_tex("seal_qinling"),Rect2(552,198,38,38),false,Color(1.,1.,1.,.88))
 		draw_texture_rect(ui_tex("brush_divider"),Rect2(68,312,420,9),false,Color(OCHRE,.88))
 		mlabel(70,338,"W I L D E R N E S S   T R A V E R S E",14,Color(PARCH,.88),0,true,true)
-		label(70,382,"从棠口林道出发，翻越三千五百米云上山脊",19,Color(IV,.90),0,false,true)
+		label(70,382,"从棠口林道出发, 越过拔云台, 下到棠峪林口",19,Color(IV,.90),0,false,true)
 
 		# Borderless floating menu with dry-ink brush focus sweep (Ghost of Tsushima x TLOU2)
-		var hovered_menu:=hover in ["full","quick","five","exit"]
-		for i in 4:
-			var y:=456.+68.*i
-			var key_id:String=["full","quick","five","exit"][i]
-			var hot:=zone(68,y,380,56,key_id)
-			var primary:=(i==0 and not hovered_menu) or hot
-			if primary:
-				draw_texture_rect(ui_tex("brush_focus_amber" if i==0 and not hot else "brush_focus_light"),Rect2(50,y-4.,420,64),false,Color(1.,1.,1.,.92))
+		var modes:=["five","tour","exit"]
+		var titles:=["生存模式","骑行畅游","退出游戏"]
+		var descriptions:=["自选装备 / 野外求生","直接骑行 / 无需补给",""]
+		for i in modes.size():
+			var y:=456.+72.*i
+			var hot:=zone(68,y,410,56,modes[i])
+			var primary:bool=i==0 and not hover in modes
+			var tone:=IV if primary else (INK if hot else Color(IV,.88))
+			if primary or hot:
+				draw_texture_rect(ui_tex("brush_focus_amber" if primary else "brush_focus_light"),Rect2(50,y-4.,454,64),false,Color(1.,1.,1.,.92))
 				draw_texture_rect(ui_tex("diamond_marker"),Rect2(68,y+15.,24,24),false)
-				var ink_tone:Color=IV if (i==0 and not hot) else INK
-				slabel(106,y+28,["开始穿越","天脊速览","五章穿越","退出游戏"][i],24,ink_tone,0,i==0 and not hot)
-				mlabel(418,y+29,["三章 · 2.42 km","单章 · 0.92 km","白盒 / 3.87-4.18 km",""][i],13,Color(IV,.88) if (i==0 and not hot) else Color(INK,.80),2,false,false)
-			else:
-				slabel(106,y+28,["开始穿越","天脊速览","五章穿越","退出游戏"][i],23,Color(IV,.78),0,true)
-				mlabel(418,y+29,["三章 · 2.42 km","单章 · 0.92 km","白盒 / 3.87-4.18 km",""][i],13,Color(PARCH,.55),2,false,true)
+			slabel(106,y+28,titles[i],24,tone,0,not hot)
+			mlabel(450,y+29,descriptions[i],14,Color(tone,.9),2,false,not hot)
 
 		# Bottom-Right borderless Season Switch & Floating Alpine Elevation Silhouette
 		var wx_names:=["夏季 · 青林","秋季 · 层岚","冬季 · 风雪"]
@@ -643,10 +786,9 @@ func approach()->void:
 			label(sx+38.,711.,wx_names[i],15,col_w,0,sel,true)
 			if sel or hot:line(sx+8.,731.,sx+154.,731.,AMBER if sel else Color(IV,.45),2. if sel else 1.)
 
-		alpine_profile(Rect2(1038,748,484,58),[1480,1720,1960,2180,2420,2780,3120,3480],OCHRE)
-		for i in 3:
-			var mx:=1048.+float(i)*230.
-			mlabel(mx,816,["1,480m  入山","2,420m  林线","3,480m  天脊"][i],12,AMBER if i==data.season else Color(PARCH,.74),1,true,true)
+		alpine_profile(Rect2(1038,748,484,58),CROSSING_PROFILE,OCHRE)
+		for i in 6:
+			mlabel(1060.+float(i)*88.,816,sim.CHAPTER_NAMES[i+1],14,Color(PARCH,.87),1,true,true)
 		label(1528,852,wx_notes[int(data.season)],14,Color(IV,.78),2,false,true)
 		label(70,852,"秦岭虚构徒步路线  ·  仅供游戏体验",13,Color(PARCH,.60),0,false,true)
 		return
@@ -666,8 +808,7 @@ func approach()->void:
 	var full:bool=data.full_route
 	var wx_txt:String=str(ui._weather(data.forecast))
 	var season_txt:String=["夏季","秋季","冬季"][int(data.season)]
-	var route_txt:=("三章全线 · 2.42 km" if full else "天脊速览 · 0.92 km")
-	if data.five:route_txt="五章白盒 / 3.87-4.18 km"
+	var route_txt:="生存模式 / "+distance_range if data.five else ("2.42 km" if full else "0.92 km")
 	mlabel(1532,56,"%s   ·   %s   ·   %s"%[season_txt,route_txt,wx_txt],15,OCHRE,2,true,true)
 	draw_texture_rect(ui_tex("brush_divider"),Rect2(64,88,1472,8),false,Color(PARCH,.24))
 
@@ -680,25 +821,29 @@ func approach()->void:
 		mlabel(884,148,"EXPEDITION BRIEFING",12,Color(PARCH,.45),2,true)
 		draw_texture_rect(ui_tex("brush_divider"),Rect2(68,178,816,7),false,Color(OCHRE,.65))
 
-		var elevs:Array=[1480,1650,1980,2240,2420,2760,3150,3480] if full else [2960,3110,3040,3260,3410,3690]
-		if data.five:elevs=[1480,2333,2733,3231,3105,3697,3600,3430,3370,3550,3740]
+		var elevs:Array=CROSSING_PROFILE
+		var rows:=[
+			["01","入山","从棠口林道循橙标上行, 在冷杉旧棚搜索补给."],
+			["02","林线","经过风口和盆景原, 从白石坡前往双裂岩门."],
+			["03","天脊","在鞍部选择迎风脊或背风沟, 穿过导向架继续向东."],
+			["04","迷脊","飞航梁分高低两线, 双齿岩与九叠石海之间可换线."],
+			["05","冰斗","经回望台登上拔云台, 从石屋右侧下山. 闻公旧站可提前撤离."],
+			["06","归谷","在杉界走板石坡或绕冷杉弯, 经下板坪和丹桦坪抵达棠峪林口."]
+		]
+		if not data.five:
+			elevs=[1480,1650,1980,2240,2420,2760,3150,3480] if full else [2960,3110,3040,3260,3410,3690]
+			rows=rows.slice(0,3) if full else rows.slice(2,3)
+			rows[-1]=["03","天脊","穿过敖山大梁, 在导向架后方完成穿越."]
 		alpine_profile(Rect2(76,196,800,104),elevs,AMBER)
-		var tags_x:=[100.,476.,848.]
-		var stage_elevs:=["1,480m","2,420m","3,480m"] if full else ["2,960m","3,260m","3,690m"]
-		var rows:=[["01","入山","沿棠口林道攀升，留意路标并在旧棚搜寻遗留补给。"],["02","林线","穿过高山盆景原树岛，风势骤紧时可在岔口下撤。"],["03","天脊","沿敖山大梁推进，经水洼子旧营地冲顶导向架。"]]
-		if not full:rows=[["01","双裂岩门","在鞍部岔口权衡迎风捷径或背风绕行沟。"],["02","水洼子营地","搜索可用补给，遇险可在前方岔口提前撤离。"],["03","顶峰导向架","沿斜石肋稳步上行，绕过导向架后方完成穿越。"]]
-		if data.five:
-			stage_elevs=["3,697 m","3,600 m","3,740 m"]
-			rows=[["03","天脊","从山脚经林线抵达导向架, 穿过架后继续向东."],["04","迷脊","飞航梁选高线或低线, 双齿岩可横切至九叠石海."],["05","冰斗","由回望台前往拔云台, 或从湖前石槛转去闻公旧站撤离."]]
-		for i in 3:
-			mlabel(tags_x[i],318,rows[i][0]+" "+rows[i][1]+" · "+stage_elevs[i],13,Color(IV,.88),1,true,true)
-			var sy:=366.+118.*i
-			if i>0:line(68,sy-12.,884,sy-12.,Color(PARCH,.12),1.)
-			rect(68,sy+10.,3.,78.,AMBER if i==2 else MINT)
-			mlabel(90,sy+28,rows[i][0],21,AMBER,0,true)
-			slabel(132,sy+28,rows[i][1],24,IV,0,true)
-			mlabel(884,sy+28,stage_elevs[i],16,MINT,2,true)
-			wrap_label(132,sy+66,748,rows[i][2],15,Color(IV,.78),20.)
+		mlabel(76,320,"棠口林道  1,480 m" if full else "双裂岩门",14,Color(IV,.88),0,true,true)
+		mlabel(876,320,"棠峪林口  1,700 m" if data.five else "导向架",14,AMBER,2,true,true)
+		for i in rows.size():
+			var sy:=356.+(64. if data.five else 73.)*i
+			if i>0:line(68,sy-5.,884,sy-5.,Color(PARCH,.12),1.)
+			rect(68,sy+8.,3.,45.,AMBER if i==rows.size()-1 else MINT)
+			mlabel(90,sy+30,rows[i][0],18,AMBER,0,true)
+			slabel(132,sy+30,rows[i][1],23,IV,0,true)
+			label(229,sy+30,rows[i][2],17,Color(IV,.86))
 
 		# Right Column: Borderless Keycap Map
 		slabel(954,144,"行进操作",36,IV,0,true)
@@ -706,10 +851,11 @@ func approach()->void:
 		draw_texture_rect(ui_tex("brush_divider"),Rect2(954,178,578,7),false,Color(OCHRE,.65))
 
 		var sections:=[
-			["移动与平衡",[[["W","A","S","D"],"移动与转向"],[["Shift"],"轻按慢跑 / 长按加速"],[["Ctrl"],"稳步蹲行"],[["A","D"],"失衡与滑坠纠偏"]]],
-			["随行与查图",[[["Tab"],"随行背包"],[["I"],"身体档案与伤情"],[["M"],"手机导航 / 纸质地图"],[["1","2","3"],"快捷饮水 / 进食 / 换装"]]],
+			["移动与平衡",[[["W","A","S","D"],"移动 / 左右纠偏"],[["Shift"],"轻按慢跑 / 长按加速"],[["Ctrl"],"稳步蹲行"],[["W","空格"],"按住攀爬 / 岩沿按空格下行"]]],
+			["随行与查图",[[["Tab"],"随行背包"],[["I"],"身体档案与伤情"],[["M","U"],"查看地图 / 举高手机搜信号"],[["1","2","3"],"快捷饮水 / 进食 / 换装"]]],
 			["营地与随身工具",[[["E"],"搜寻与互动"],[["C"],"原地坐休"],[["T"],"扎帐铺床"],[["G"],"切持登山杖"],[["F"],"强光头灯"],[["P","N","Esc"],"随身听与暂停"]]]
 		]
+		if handheld!=null:sections=handheld.brief()
 		var cy_k:=206.
 		for si in sections.size():
 			var sec:Array=sections[si]
@@ -808,7 +954,7 @@ func approach()->void:
 		if not data.equipped.has("outer"):alerts.append("缺少防风外层")
 		if data.inventory.has("cut_toothbrush") and (data.inventory.has("bike") or float(data.weight)>14.0 or data.inventory.has("camp_chair") or data.inventory.has("watermelon")):
 			alerts.append("牙刷锯了 3.5 克，包和车却沉得要命")
-		var spent:=1000-int(data.budget)
+		var spent:int=(sim.CROSSING_BUDGET if data.five else 1000)-int(data.budget)
 		var risky_budget:bool=spent<=220 and (not data.equipped.has("outer") or str(data.equipped.get("outer",""))=="disposable_poncho") and not data.inventory.has("shell") and not data.inventory.has("fleece") and not data.inventory.has("down") and not data.inventory.has("tent")
 		var has_alert:=not alerts.is_empty()
 		line(704,634,1532,634,Color(PARCH,.14),1.)
@@ -889,7 +1035,7 @@ func shop_page()->void:
 	rect(24,736,584,136,TACT_BORDER,6,1)
 	brackets(27,739,578,130,Color(TACT_BORDER,.8),8.,1.)
 	label(44,760,trait_info[0],18,AMBER,0,true)
-	label(160,760,trait_info[1],16,IV)
+	label(160,760,trait_info[1],16,IV,0,false,false,436.)
 	for i in 4:
 		var x:=44.+i*142.
 		label(x,792,["体重","力量","耐力","敏捷"][i],15,SOFT,0,true)
@@ -931,7 +1077,7 @@ func shop_page()->void:
 	label(668,639,"整活套组",13,OCHRE,0,true)
 	for j in 4:
 		var gname:String=["shenmiyuan","shanxi","budget200","mengshe"][j]
-		var gx:=736+j*140
+		var gx:=754+j*140
 		var ghot:=zone(gx,625,132,28,"preset/"+gname)
 		rect(gx,625,132,28,Color("1c2d32") if ghot else Color("132025"),4)
 		rect(gx,625,132,28,AMBER if ghot else TACT_BORDER,4,1)
@@ -964,7 +1110,9 @@ func shop_page()->void:
 		wrap_label(686,743,848,NOTES.get(picked,""),14,SOFT,18.)
 		var note:="购后 %.2f kg"%(data.weight+item.weight_kg) if can_buy else ("退后 %.2f kg"%(data.weight-item.weight_kg) if owned else "")
 		if hover=="sell" and owned:note="退后 %.2f kg"%(data.weight-item.weight_kg)
-		if picked=="bike":note="车重单独计算"
+		if picked=="bike":
+			var style:String={"balanced":"坡路勤踩点刹","heavy":"平路稳, 重装早刹","light":"轻装耐骑, 忌重载","nimble":"纠偏快, 忌重载"}[data.character]
+			note=style+" / 舒适 %.1f kg / 车重另计"%Hikers.comfort(stats)
 		if hover=="equip":note="负重不变"
 		mlabel(1320,785,note,14,SOFT,2)
 		if owned:action(686,767,154,35,"退回  +¥%d"%price,"sell")
@@ -977,6 +1125,34 @@ func shop_page()->void:
 		label(804,849,timed_note,14,AMBER,0,true)
 	mlabel(1204,849,"预计路程  %.0f m"%float(data.route_length),15,SOFT,2)
 	action(1224,822,332,52,"核对行装     >","check",true)
+
+func phone_card(s:Dictionary)->void:
+	var sim:Variant=get_node("/root/Scenario")
+	var live:bool=s.battery>0. and not s.phone_frozen
+	var bars:int=sim.radio.network()
+	var power:="低温关机" if s.phone_frozen else ("电量耗尽" if not live else "电量 %d%%"%ceili(s.battery))
+	var cold:="回温 %d%%"%floori(s.thaw*100.) if s.phone_frozen and s.thaw>0. else ("低温保护" if s.phone_frozen else ("低温" if s.phone_cold_load>=40. else "正常"))
+	var network:String="已关机" if not live else ["无服务","微弱","良好","强"][bars]
+	var bank:=""
+	if data.inventory.has("power_bank") and not sim.core.battery_backup_used:bank="power_bank"
+	elif data.inventory.has("cheap_power_bank") and not sim.core.cheap_backup_used:bank="cheap_power_bank"
+	slabel(1110,428,"智能手机",28,IV,0,true)
+	mlabel(1520,428,power,18,MINT if s.battery>15. else AMBER,2,true)
+	label(1110,466,"固定随身装备   /   已计入基础负重",15,SOFT)
+	line(1110,489,1520,489,TACT_BORDER)
+	label(1110,517,"设备  "+cold,16,COLD_BLUE if s.phone_frozen or s.phone_cold_load>=40. else IV)
+	mlabel(1520,517,"信号  "+network,16,MINT if bars>=2 else AMBER,2,true)
+	label(1110,551,"持续导航  "+("开启" if data.navigation else "关闭"),16,IV)
+	mlabel(1520,551,"天气  "+("不可用" if not live else ("上次记录" if data.phone_weather.get("offline",false) else "实时")),16,SOFT,2)
+	var desc:="地图和定位可离线使用. 持续导航加快耗电, 低温可能触发保护关机. 按住 U 搜信号, 长按 R 联系救援."
+	if s.phone_frozen:desc="先用暖宝宝, 或在棚屋和帐篷内休整. 背风处休整时携带炉头也能加快回温. 开机后才能充电."
+	elif not live:desc="手机电量耗尽, 回温不能补电. 连接充电宝或改用纸图. 沿主路寻找驴友, 轻按 R 呼喊."
+	wrap_label(1110,581,410,desc,15,SOFT,23.)
+	var reason:String=sim.radio.call_error()
+	label(1110,657,"可以联系救援" if reason=="" else reason,15,MINT if reason=="" else AMBER,0,true)
+	action(1110,694,122,52,"查看地图","map",true,not live)
+	action(1240,694,128,52,"关闭导航" if data.navigation else "开启导航","navigation",false,not live)
+	action(1376,694,144,52,"无可用电源" if bank=="" else "连接充电宝","use/"+bank,false,bank=="" or s.phone_frozen or s.battery>=100.)
 
 func pack_page()->void:
 	var s:Dictionary=data.state
@@ -1023,8 +1199,8 @@ func pack_page()->void:
 	var mini_vitals:=[
 		["生命","%d"%roundi(float(s.hp)),float(s.hp)/100.,MINT if float(s.hp)>=35. else DANGER],
 		["体温","%.1f°C"%float(s.temperature),clampf((float(s.temperature)-33.)/4.2,0.,1.),IV if float(s.temperature)>=35.8 else AMBER],
-		["电量","%d%%"%roundi(float(s.battery)),float(s.battery)/100.,COLD_BLUE if float(s.battery)>=20. else DANGER],
-		["湿度","%d%%"%roundi(float(s.wetness)*100.),float(s.wetness),SOFT if float(s.wetness)<.5 else AMBER]
+		["电量","低温关机" if s.phone_frozen else "%d%%"%roundi(float(s.battery)),float(s.battery)/100.,COLD_BLUE if float(s.battery)>=20. else DANGER],
+		["衣物湿度",wetness_label(s.wetness),float(s.wetness),SOFT if float(s.wetness)<.5 else AMBER]
 	]
 	for k in 4:
 		var my:=656.+float(k)*44.
@@ -1056,6 +1232,12 @@ func pack_page()->void:
 		line(1122,299,1508,299,Color("ffffff12"))
 		draw_circle(Vector2(1315,299),72.,Color("ffffff0c"),false,1.,true)
 		icon(picked,1315,299,172.)
+		if picked=="phone":
+			phone_card(s)
+			if Time.get_ticks_msec()<note_until:label(1062,824,timed_note,17,AMBER,2,true,true)
+			action(1086,784,220,56,"个人档案    I","profile")
+			action(1324,784,220,56,"返回穿越    Tab","close",true)
+			return
 		slabel(1110,428,item_name(picked),28,IV,0,true)
 		mlabel(1520,428,"x %d"%qty,22,AMBER,2,true)
 		var bedding:bool=item.effects.has("rest_heat")
@@ -1068,14 +1250,14 @@ func pack_page()->void:
 		var px_c:=1110.
 		var py_p:=522.
 		for part in ui._benefit(item).split("   ",false):
-			var pw:=normal.get_string_size(part,0,-1,13).x+18.
+			var pw:=normal.get_string_size(part,0,-1,text_size(13)).x+18.
 			if px_c+pw>1520.:
 				px_c=1110.
 				py_p+=32.
 			px_c+=pill(px_c,py_p,part,Color("1a3034"),MINT,13)+8.
 		for badge in status_badges(picked,false):
 			var bcol:Color=badge[1]
-			var bw:=normal.get_string_size(str(badge[0]),0,-1,13).x+18.
+			var bw:=normal.get_string_size(str(badge[0]),0,-1,text_size(13)).x+18.
 			if px_c+bw>1520.:
 				px_c=1110.
 				py_p+=32.
@@ -1083,14 +1265,14 @@ func pack_page()->void:
 		wrap_label(1110,598,410,NOTES.get(picked,""),14,SOFT,22.)
 		var use:bool=bedding or picked in GROUPS[4] or picked in GROUPS[5] or picked in GROUPS[6] or picked in ["power_bank","cheap_power_bank","water_filter","pocket_camera","lnt_bag"]
 		if picked=="bike":
-			label(1110,708,"B 上下车 / E 停放或推车 / V 扛车",17,MINT)
+			label(1110,708,"B 下车或召回骑行" if data.get("touring",false) else "B 上下车 / E 停放或推车 / V 扛车",17,MINT)
 		elif pending==picked:
 			action(1110,694,252,52,"确认丢弃一件","drop",true)
 			action(1374,694,146,52,"取消","cancel",false,false,true)
 		else:
 			var verb:="脱下" if worn else "穿上"
 			if not toggle:
-				verb="使用" if use else ("查看地图" if picked=="paper_map" else str({"poles":["取出单杖","切换双杖","收起双杖"][int(data.pole_count)],"crampons":"湿岩和雪地生效","knee_brace":"自动佩戴","tent":"营地按 T 搭建","headlamp":"按 F 开关","stove_kit":"背风/营地提供热水","whistle":"呼救时加快定位","pack_cover":"暴雨护包护果护电","folding_umbrella":"微风防雨 / 怕大风","camp_chair":"坐休回体+35%","cut_toothbrush":"UL 精神图腾"}.get(picked,"休整时生效")))
+				verb="使用" if use else ("查看地图" if picked=="paper_map" else str({"wild_track":"手机地图自动显示","poles":["取出单杖","切换双杖","收起双杖"][int(data.pole_count)],"crampons":"湿岩和雪地生效","knee_brace":"自动佩戴","tent":"营地按 T 搭建","headlamp":"按 F 开关","stove_kit":"背风/营地提供热水","whistle":"呼救时加快定位","pack_cover":"暴雨护包护果护电","folding_umbrella":"微风防雨 / 怕大风","camp_chair":"坐休回体+35%","cut_toothbrush":"UL 精神图腾"}.get(picked,"休整时生效")))
 				if picked=="pocket_camera":verb="咔嚓打卡"
 				elif picked=="lnt_bag":verb="应急套身" if (float(s.wetness)>0.45 or not data.equipped.has("outer")) else "应急套身（未潮湿）"
 				elif picked=="toothpaste":verb="挤牙膏续命" if float(s.energy)<15. else "使用"
@@ -1101,6 +1283,9 @@ func pack_page()->void:
 	if Time.get_ticks_msec()<note_until:label(1062,824,timed_note,17,AMBER,2,true,true)
 	action(1086,784,220,56,"个人档案    I","profile")
 	action(1324,784,220,56,"返回穿越    Tab","close",true)
+
+func wetness_label(wetness:float)->String:
+	return "<1%" if wetness>0. and wetness<.01 else "%d%%"%roundi(wetness*100.)
 
 func compass_bar(cx:float,cy:float,w:float,sim:Variant)->void:
 	var heading_deg:=0.
@@ -1183,8 +1368,9 @@ func vital_ring(x:float,y:float,index:int,frac:float,txt_below:String,col:Color,
 		# Droplet (Hydration)
 		draw_colored_polygon(PackedVector2Array([pos+Vector2(0,-11),pos+Vector2(-7,-1),pos+Vector2(-8,4),pos+Vector2(-5,8),pos+Vector2(0,10),pos+Vector2(5,8),pos+Vector2(8,4),pos+Vector2(7,-1)]),IV)
 	else:
-		# Heart (HP)
-		draw_colored_polygon(PackedVector2Array([pos+Vector2(-10,-5),pos+Vector2(-6,-8),pos+Vector2(-3,-8),pos+Vector2(0,-5),pos+Vector2(3,-8),pos+Vector2(6,-8),pos+Vector2(10,-5),pos+Vector2(10,-1),pos+Vector2(0,9),pos+Vector2(-10,-1)]),IV)
+		# Medical cross (HP) — distinct from the live heart-rate widget beside it.
+		rect(x-2.8,y-9.,5.6,18.,IV,1.4)
+		rect(x-9.,y-2.8,18.,5.6,IV,1.4)
 	if data.season!=2:mlabel(x,y+38.,txt_below,14,col if pulse else IV,1,true,true)
 
 func weather_sign(x:float,y:float,id:String)->void:
@@ -1207,6 +1393,44 @@ func weather_sign(x:float,y:float,id:String)->void:
 		if id in ["rain","snow"]:
 			for j in 3:line(x-8+j*8,y+11,x-11+j*8,y+17,IV,1.8)
 
+func _ecg_sample(t:float)->float:
+	return .16*exp(-pow((t-.16)/.035,2.))-.18*exp(-pow((t-.25)/.014,2.))+1.*exp(-pow((t-.29)/.015,2.))-.34*exp(-pow((t-.33)/.016,2.))+.26*exp(-pow((t-.50)/.055,2.))
+
+func draw_hr_pulse(x:float,y:float,hr_val:int,hr_trend:int,hr_strained:bool,show_num:bool)->void:
+	var hr_col:=VERM if hr_strained else (AMBER if hr_val>=135 else (MINT if (hr_trend<0 and hr_val>=110) else Color(IV,.90)))
+	var intensity:=clampf((float(hr_val)-68.)/102.,0.,1.)
+	var p:=fposmod(hr_phase,1.)
+	var beat:=exp(-pow((p-.14)/.055,2.))+.55*exp(-pow((p-.30)/.065,2.))
+	var vib:=smoothstep(.22,.85,intensity)*(2.1 if hr_strained else 1.1)*(.35+.65*beat)
+	var jitter:=Vector2(sin(anim_t*52.),cos(anim_t*61.))*vib
+	var hpos:=Vector2(x+9.,y)+jitter
+	if p<.85:
+		var ring_r:=7.5+p*(8.5+7.5*intensity)
+		var ring_a:=(1.-p/.85)*(.30+.38*intensity)
+		draw_arc(hpos,ring_r,0.,TAU,28,Color(hr_col,ring_a),1.4,true)
+	var sc:=1.+(.13+.22*intensity)*beat
+	var pts:=PackedVector2Array()
+	for pt in [Vector2(-8,-3),Vector2(-5,-6),Vector2(-2,-6),Vector2(0,-3),Vector2(2,-6),Vector2(5,-6),Vector2(8,-3),Vector2(8,0),Vector2(0,8),Vector2(-8,0)]:
+		pts.append(hpos+pt*sc)
+	draw_colored_polygon(pts,hr_col)
+	var wx:=x+26.
+	var wave_w:=56. if show_num else 76.
+	rect(wx-4.,y-13.,wave_w+8.,26.,Color("0a141668"),5)
+	line(wx,y+2.,wx+wave_w,y+2.,Color(PARCH,.16),1.)
+	var cycles:=lerpf(1.15,2.55,intensity)
+	var amp:=lerpf(6.5,11.5,intensity)
+	var wave:=PackedVector2Array()
+	for i in 33:
+		var u:=float(i)/32.
+		var t:=fposmod(hr_phase-(1.-u)*cycles,1.)
+		var sy:=y+2.-_ecg_sample(t)*amp
+		wave.append(Vector2(wx+u*wave_w,sy))
+	draw_polyline(wave,hr_col,1.7,true)
+	draw_circle(wave[-1],2.1+beat*1.2,Color(hr_col,1.))
+	if show_num:
+		var hr_arrow:=" ↑" if hr_trend>0 else (" ↓" if hr_trend<0 else "")
+		mlabel(wx+wave_w+10.,y+1.,"%d%s"%[hr_val,hr_arrow],17,hr_col,0,true,true)
+
 func hud_page()->void:
 	var s:Dictionary=data.state
 	var distance:=float(data.route_progress)
@@ -1221,19 +1445,48 @@ func hud_page()->void:
 	var sim:Variant=get_node_or_null("/root/Scenario")
 	var trail:Variant=sim.trail if sim!=null else null
 	var frost_val:=float(sim.core.frost) if (sim!=null and sim.core!=null) else 0.
-	if data.effects and float(s.dizzy)>26.:
-		var tint:=Color(.24,.10,.04,.53*smoothstep(22.,76.,float(s.dizzy)))
-		gradient(Rect2(-pad.x,-pad.y,230,900+pad.y*2.),tint,Color(tint,0.),true)
-		gradient(Rect2(1370+pad.x,-pad.y,230,900+pad.y*2.),Color(tint,0.),tint,true)
-	if data.effects and frost_val>.04:
-		var frost:=Color(.62,.86,1.,.38*frost_val)
+	if data.effects and trail!=null and float(s.dizzy)>8.:
+		var dizzy:=smoothstep(8.,64.,s.dizzy)
+		var hypoxia:=float(s.altitude_stage)/3.
+		var breath:=.5+.5*sin(trail.timer*2.7)
+		var width:=1600.+pad.x*2.
+		var height:=900.+pad.y*2.
+		var depth:=.13+.14*dizzy+hypoxia*(.08+.09*breath)
+		var tint:=Color(.035,.048,.075,.36*dizzy+hypoxia*(.28+.17*breath))
+		gradient(Rect2(-pad.x,-pad.y,width*depth,height),tint,Color(tint,0.),true)
+		gradient(Rect2(1600.+pad.x-width*depth,-pad.y,width*depth,height),Color(tint,0.),tint,true)
+		gradient(Rect2(-pad.x,-pad.y,width,height*depth),tint,Color(tint,0.))
+		gradient(Rect2(-pad.x,900.+pad.y-height*depth,width,height*depth),Color(tint,0.),tint)
+		draw_rect(Rect2(-pad.x,-pad.y,width,height),Color(0.,0.,.015,trail.vision_pulse()*(.48*dizzy+.23*hypoxia)))
+	var shroom_val:=float(s.get("buffs",{}).get("shroom_trip",0.))
+	if data.effects and shroom_val>0.:
+		var pulse:=clampf(shroom_val/10.,0.,1.)*(.72+.28*sin(anim_t*3.5))
+		var mag:=Color(.82,.25,.95,.28*pulse)
+		var cyan:=Color(.18,.92,.85,.22*pulse)
+		var width:=1600.+pad.x*2.
+		var height:=900.+pad.y*2.
+		gradient(Rect2(-pad.x,-pad.y,width*.22,height),mag,Color(mag,0.),true)
+		gradient(Rect2(1600.+pad.x-width*.22,-pad.y,width*.22,height),Color(cyan,0.),cyan,true)
+		gradient(Rect2(-pad.x,-pad.y,width,height*.20),cyan,Color(cyan,0.))
+		gradient(Rect2(-pad.x,900.+pad.y-height*.20,width,height*.20),Color(mag,0.),mag)
+	var illusion:=smoothstep(.25,.92,float(s.get("delirium",0.)))
+	if data.effects and (frost_val>.04 or illusion>0.):
+		var frost:=Color(.62,.86,1.,.38*frost_val).lerp(Color(.92,.24,.06,.42+.08*sin(s.elapsed*2.)),illusion)
 		gradient(Rect2(-pad.x,-pad.y,1600+pad.x*2.,135),frost,Color(frost,0.))
 		gradient(Rect2(-pad.x,b-88,1600+pad.x*2.,150),Color(frost,0.),frost)
 
-	if data.navigation and s.battery>0.:
+	if sim.radio.raised:
+		rect(555.,y-16.,490.,46.,Color("071114ce"),10.)
+		for i in 3:
+			rect(572.+i*9.,y+18.-i*5.,6.,7.+i*5.,MINT if i<sim.radio.bars else SOFT,1.)
+		label(820.,y+6.,sim.radio.status,18,IV,1,true,true)
+	elif data.navigation and s.battery>0.:
 		compass_bar(800.,y-4.,520.,sim)
-		if not data.hide_progress and sim.rescue.stage!="contact":
-			mlabel(800.,y+39.,"余程 %.0f m  /  导航中  %d%%"%[maxf(0.,data.route_length-distance),ceili(s.battery)],14,AMBER if s.battery<=15. else IV,1,true,true)
+		if sim.rescue.stage!="contact":
+			var wx:Dictionary=data.phone_weather
+			mlabel(800.,y+40.,"海拔 %.0f m   /   %s   气温 %.1f°C"%[s.altitude,("上次记录 " if wx.get("offline",false) else "")+str(wx.label),wx.air_temperature],16,IV,1,true,true)
+			if not data.hide_progress:
+				mlabel(800.,y+63.,"余程 %.0f m  /  导航中  %d%%"%[maxf(0.,data.route_length-distance),ceili(s.battery)],14,AMBER if s.battery<=15. else IV,1,true,true)
 
 	# Top Left: Poetic Chapter & Fading Landmark Title (Direction B)
 	mount(l,y-10,.78,OCHRE)
@@ -1248,19 +1501,26 @@ func hud_page()->void:
 		gradient(Rect2(l,y+72.,560.,74.),Color("0c191bd4"),Color("0c191b00"),true)
 		rect(l,y+72.,3.,74.,VERM)
 		label(l+16.,y+93.,trail.guide,17,OCHRE,0,true,true)
-		label(l+16.,y+124.,trail.sub,15,IV,0,false,true)
+		var detail:String=sim.get_node("Handheld").instruction(trail.sub) if sim.has_node("Handheld") else trail.sub
+		label(l+16.,y+124.,detail,17 if sim.has_node("Handheld") else 15,IV,0,false,true)
 
 	var pace_label:String={"jog":"慢跑","fast":"快跑","push":"推车","carry":"扛车"}.get(sim.last_move_mode,"")
-	if sim.bike.mode=="ride":pace_label="%s  %.1f km/h"%[sim.bike.pace(),sim.bike.speed*3.6]
+	if sim.bike.mode=="ride":
+		pace_label="%s  %.1f km/h"%[sim.bike.pace(),sim.bike.speed*3.6]
+		var power:float=sim.bike.sprint_blend()
+		if power>0.:
+			rect(r-132.,y+14.,132.,3.,Color("0c191baa"))
+			rect(r-132.,y+14.,132.*power,3.,OCHRE)
 	if pace_label!="":mlabel(r,y,pace_label,19,IV,2,true,true)
 	var symptoms:String=sim.core.condition_text()
 	if symptoms!="":label(r,y+28.,symptoms,16,AMBER,2,true,true)
 	var buff_specs:=[
 		["warmer","暖贴",OCHRE,240.],["foot_warmer","暖脚",OCHRE,300.],
 		["satiety","耐饿",PINE_SOFT,240.],["electrolyte","电解质",MINT,180.],
-		["painkiller","止痛",IV,300.],["altitude","高原安",COLD_BLUE,300.],
+		["painkiller","止痛",IV,300.],["altitude","高原安" if s.altitude_med_until>s.elapsed else "吸氧",COLD_BLUE,300.],
 		["fever","退热",COLD_BLUE,300.],["blister","护足",PARCH,360.],["caffeine","提神",AMBER,150.],
-		["plastic_wrap","垃圾袋",SOFT,180.]
+		["plastic_wrap","垃圾袋",SOFT,180.],["shroom_trip","见手青",Color("e066ff"),45.],
+		["stomach_upset","闹肚子",AMBER,120.]
 	]
 	var buffs:Dictionary=s.get("buffs",{})
 	var tag_x:=r
@@ -1269,7 +1529,7 @@ func hud_page()->void:
 		var rem:=float(buffs.get(bs[0],0.))
 		if rem>0.:
 			var btxt:=str(bs[1])
-			var bw:=normal.get_string_size(btxt,0,-1,12).x+14.
+			var bw:=normal.get_string_size(btxt,0,-1,text_size(12)).x+14.
 			tag_x-=bw
 			rect(tag_x,tag_y-11.,bw,22.,Color("e7e1ccdb"),3)
 			if data.season!=2:rect(tag_x,tag_y+9.,bw*clampf(rem/float(bs[3]),0.,1.),2.,bs[2])
@@ -1278,12 +1538,30 @@ func hud_page()->void:
 	var state_flags:=""
 	if data.shelter:state_flags+="背风处  "
 	if data.resting:state_flags+="休整中  "
+	if sim.core.supply_rate()>1.:state_flags+="食水消耗增加  "
 	if data.light:state_flags+="头灯"
 	if not state_flags.is_empty():
 		label(r,tag_y+24.,state_flags.strip_edges(),13,MINT,2,true,true)
 
+	if handheld!=null:
+		handheld.panel.instruments(self)
+		return
+	if data.get("touring",false):
+		var travel_text:="%.0f m"%data.travelled if data.travelled<1000. else "%.2f km"%(data.travelled/1000.)
+		mlabel(l,b-16.,"骑行畅游  /  已行 "+travel_text,17,IV,0,true,true)
+		var help:="B 召回骑行  /  W + 空格 攀爬"
+		if sim.bike.mode=="ride":help="W 骑行  /  长按 Shift 加速  /  空格小跳, 长按抬轮  /  A D 转向  /  S 刹车  /  B 下车"
+		elif sim.bike.attached():help="B 骑行  /  E 停放"
+		label(r,b-16.,help,16,IV,2,true,true)
+		label(r,b+14.,"M 地图  /  F 头灯  /  Esc 暂停",14,Color(IV,.78),2,false,true)
+		if sim.rescue.stage!="contact" and data.hint!="":
+			label(800,b-36.,data.hint,18,IV,1,true,true)
+		return
+
 	# Bottom Left: Organic Circular Survival Indicators + BPM (Direction B)
 	var temp_v:=float(s.temperature)
+	if data.effects and s.delirium>.45 and data.season!=2 and fmod(s.elapsed,2.6)<.68:
+		temp_v=38.7+.4*sin(s.elapsed)
 	var stam_v:=float(s.stamina)
 	var ener_v:=float(s.energy)
 	var hydr_v:=float(s.hydration)
@@ -1297,23 +1575,19 @@ func hud_page()->void:
 	var bpm_x:=l+280.
 	if hp_v<99.5:
 		vital_ring(l+300.,b-26.,4,hp_v/100.,"%d"%roundi(hp_v),DANGER if hp_v<35. else Color("f08a75"),hp_v<35.)
-		bpm_x=l+344.
+		bpm_x=l+346.
 	var hr_val:=roundi(float(s.get("hr",72.)))
 	var hr_trend:=int(s.get("hr_trend",0))
 	var hr_strained:=bool(s.get("exertion_strained",false))
-	var hr_col:=VERM if hr_strained else (MINT if (hr_trend<0 and hr_val>=110) else (IV if hr_val>=135 else Color(IV,.86)))
-	# Heart glyph + pulse readout
-	var hpos:=Vector2(bpm_x+8.,b-27.)
-	draw_colored_polygon(PackedVector2Array([hpos+Vector2(-8,-3),hpos+Vector2(-5,-6),hpos+Vector2(-2,-6),hpos+Vector2(0,-3),hpos+Vector2(2,-6),hpos+Vector2(5,-6),hpos+Vector2(8,-3),hpos+Vector2(8,0),hpos+Vector2(0,8),hpos+Vector2(-8,0)]),hr_col)
-	var hr_arrow:=" ↑" if hr_trend>0 else (" ↓" if hr_trend<0 else "")
-	if data.season!=2:mlabel(bpm_x+22.,b-26.,"%d%s"%[hr_val,hr_arrow],17,hr_col,0,true,true)
-	if data.season!=2 and float(s.wetness)>.04:
-		mlabel(bpm_x+22.,b-5., "湿度 %d%%"%roundi(float(s.wetness)*100.),12,COLD_BLUE,0,true,true)
+	draw_hr_pulse(bpm_x,b-27.,hr_val,hr_trend,hr_strained,data.season!=2)
+	var wet_text:="衣湿 "+wetness_label(s.wetness)
+	if data.season==2:wet_text="衣物湿透" if s.wetness>.7 else ("衣物潮湿" if s.wetness>.22 else ("衣物微湿" if s.wetness>0. else "衣物干爽"))
+	mlabel(bpm_x,b-4.,wet_text,15,COLD_BLUE if s.wetness<.5 else AMBER,0,true,true)
 	var worst:=""
 	for part:String in s.damage:
 		if worst=="" or float(s.damage[part])>float(s.damage[worst]):worst=part
-	if worst!="" or s.dizzy>28.:
-		var info:="眩晕   " if s.dizzy>28. else ""
+	if worst!="" or s.dizzy>=15.:
+		var info:="眩晕   " if s.dizzy>=15. else ""
 		var tint:=AMBER
 		if worst!="":
 			tint=trauma_color(s.damage[worst])
@@ -1363,7 +1637,7 @@ func hud_page()->void:
 		var caution:="注意脚下"
 		if n!=0:caution="向左偏 / 按 D 或减速" if n<0 else "向右偏 / 按 A 或减速"
 		if sim.bike.mode=="ride":
-			var climb:bool=sim.data_env.get("slope",0.)>.16 and sim.bike.speed<3.65
+			var climb:bool=sim.data_env.get("up_grade",0.)>.18
 			var help:="连按 W 爬坡" if climb else "连按 S 稳车"
 			caution=("左偏  按 D" if n<0. else ("右偏  按 A" if n>0. else "车身不稳"))+"  /  "+help
 		label(800.,meter-24.,caution,17,tint,1,true,true)
@@ -1377,6 +1651,45 @@ func hud_page()->void:
 			label(800,a,data[key],19,AMBER if key=="warning" else IV,1,true,true)
 			a-=36
 
+# Renderer choice applies to the next process only. Keep normal starts on Mobile.
+func display_rows(x:float,y:float)->void:
+	var extent:=get_window().size
+	if fullscreen and target_height>0:
+		extent=Vector2i(roundi(float(extent.x)*target_height/extent.y),target_height)
+	var resolution:="%d × %d"%[extent.x,extent.y]
+	if target_height==0:resolution="自动  "+resolution
+	var options:=[["显示模式  F11","全屏" if fullscreen else "窗口","fullscreen"],
+		["渲染分辨率" if fullscreen else "窗口分辨率",resolution,"resolution"],
+		["文字大小",TEXT_MODES[text_mode],"font"]]
+	for row in options:
+		var hot:=zone(x,y,420,44,row[2])
+		rect(x,y,420,44,Color("14272aee") if hot else Color("101c21ba"),3)
+		label(x+14,y+22,row[0],16,SOFT,0,false,true)
+		label(x+406,y+22,str(row[1])+"   >",17,AMBER if hot else IV,2,true,true)
+		y+=46.
+
+func _quality_row()->void:
+	var high:=RenderingServer.get_current_rendering_method()=="forward_plus"
+	var target:="Mobile" if high else "高画质 Forward+"
+	var hot:=zone(1110,96,420,46,"quality")
+	rect(1110,96,420,46,Color("101c21ac"),3)
+	var tone:=AMBER if hot or pending=="quality" else IV
+	var current:="高画质 Forward+" if high else "标准 Mobile"
+	if pending=="quality":
+		label(1518,119,"再次点击重启并切换到 "+target,17,tone,2,true,true)
+	elif pending=="launch_failed":
+		label(1518,119,"启动失败, 点击重试",17,tone,2,true,true)
+	else:
+		label(1518,119,current+"    /    切换到 "+target+"   >",17,tone,2,false,true)
+	if hot:line(1122,141,1518,141,tone,1.)
+
+func _renderer_args()->PackedStringArray:
+	var high:=RenderingServer.get_current_rendering_method()=="forward_plus"
+	var args:=PackedStringArray(["--rendering-method","mobile" if high else "forward_plus"])
+	if OS.has_feature("editor"):
+		args.append_array(["--path",ProjectSettings.globalize_path("res://")])
+	return args
+
 func _draw()->void:
 	hits.clear()
 	if data.is_empty():return
@@ -1388,7 +1701,14 @@ func _draw()->void:
 			var sim:Variant=get_node("/root/Scenario")
 			if sim.phase!="dying":hud_page()
 			sim.rescue.draw(self)
+			if sim.phase=="play":
+				sim.discoveries.draw(self)
+				sim.intro_call.draw(self)
 		"profile","map":journal.draw(self,get_node("/root/Scenario"))
+	if section=="title" and OS.get_name()=="Windows" and handheld==null:
+		_quality_row()
+		if desktop:display_rows(1110,144)
+	if desktop and section=="pause":display_rows(124,678)
 	if focus_key!="":
 		for h in hits:
 			if h[1]==focus_key:draw_rect(h[0].grow(2),IV,false,2.)
@@ -1402,8 +1722,17 @@ func select(key:String)->void:
 	var arg:=key.get_slice("/",1) if key.contains("/") else picked
 	var op:=key.get_slice("/",0)
 	if op=="drop" and (pending!=picked or picked.is_empty()):return
+	if op=="quality" and section=="title" and OS.get_name()=="Windows":
+		if pending!="quality":pending="quality"
+		elif OS.create_instance(_renderer_args())>0:
+			pending=""
+			get_node("/root/Campaign").request_exit()
+		else:pending="launch_failed"
+		queue_redraw()
+		return
 	pending=""
 	match op:
+		"fullscreen","resolution","font":change_display(op)
 		"pick":picked=arg
 		"group":group=int(arg);page=0;update_state(data)
 		"page":page=maxi(0,page+(-1 if arg=="prev" else 1))
@@ -1417,16 +1746,16 @@ func select(key:String)->void:
 		"zoom":zoom=not zoom;compose()
 		"close":ui.set_overlay("bag")
 		"map","profile":
-			if op=="map" and section=="bag" and picked=="paper_map":ui.command.emit("source",{"id":"paper"})
+			if op=="map" and section=="bag" and picked in ["paper_map","phone"]:ui.command.emit("source",{"id":"paper" if picked=="paper_map" else "phone"})
 			ui.set_overlay(op)
 		"source","navigation":ui.command.emit(op,{"id":arg})
 		"dismiss":ui.set_overlay(section)
 		"vital":journal.selected=int(arg)
 		"contours":journal.contours=not journal.contours
 		"rescue":ui.command.emit("rescue",{})
-		"full","quick","five","exit","title","brief","prep","check","buy","sell","equip","drop","preset","character","start","use","poles","season":
+		"full","quick","five","tour","exit","title","brief","prep","check","buy","sell","equip","drop","preset","character","start","use","poles","season":
 			ui.command.emit(op,{"id":arg})
-			if op in ["use","drop"]:
+			if section=="bag" and op in ["use","drop"]:
 				timed_note=ui.view.get("hint","")
 				note_until=Time.get_ticks_msec()+3000
 				get_tree().create_timer(3.1).timeout.connect(queue_redraw)
@@ -1434,7 +1763,9 @@ func select(key:String)->void:
 	queue_redraw()
 
 func _input(e:InputEvent)->void:
-	if section not in ["prep","bag","title","brief","check","profile","map"]:return
+	if section=="pause":
+		if not desktop or not e is InputEventMouse:return
+	elif section not in ["prep","bag","title","brief","check","profile","map"]:return
 	if e is InputEventMouse:
 		var p:Vector2=get_global_transform_with_canvas().affine_inverse()*e.position
 		var key:=locate(p)
@@ -1457,7 +1788,7 @@ func _input(e:InputEvent)->void:
 			get_viewport().set_input_as_handled()
 			return
 		if e.keycode==KEY_ENTER and section in ["title","brief","check"] and focus_key=="":
-			select({"title":"full","brief":"prep","check":"start"}[section])
+			select({"title":"five","brief":"prep","check":"start"}[section])
 			get_viewport().set_input_as_handled()
 			return
 		if e.keycode==KEY_TAB and section not in ["bag","profile","map"]:

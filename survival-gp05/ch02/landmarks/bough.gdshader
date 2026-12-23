@@ -7,6 +7,7 @@ void vertex(){
     VERTEX.x+=wav*.012*max(0.,UV2.y-.6)*smoothstep(.35,1.4,VERTEX.y);
 }
 uniform float season_tint=0.;
+#include "res://mobile/Display.gdshaderinc"
 void fragment(){
     vec4 f=texture(sprays,UV);
     // Preserve enough coverage when a crown is only a handful of texels.
@@ -19,8 +20,8 @@ void fragment(){
     vec3 green=vec3(dot(leaf,vec3(.33,.52,.15)))*vec3(.64,1.10,.56);
     leaf=mix(leaf,green,warm*.71);
     leaf=mix(leaf,vec3(.71,.80,.87),max(season_tint,0.)*smoothstep(.50,.95,f.r)*.69);
-    ALBEDO=leaf;
-    EMISSION=leaf*.112;
+    ALBEDO=display_rgb(leaf);
+    EMISSION=display_rgb(leaf*.112);
     SPECULAR=.12;
     ROUGHNESS=.89;
 }

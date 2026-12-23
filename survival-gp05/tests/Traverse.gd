@@ -55,6 +55,49 @@ func sight(w:Variant,p:Vector2,q:Vector2)->float:
 		gap=minf(gap,pt.y-w.ground_y(w.p2(pt)))
 	return gap
 
+# The meadow must reuse the fine layer's masks, snow and season state.
+# Neither additional field should instantiate any of the chip triangles.
+func check_meadow(w:Variant)->void:
+	var distant:=w.get_node_or_null("MeadowSedge") as MultiMeshInstance3D
+	if DisplayServer.get_name()=="headless" or w.skyline.terrain.shader==preload("res://mobile/Highland.gdshader"):
+		check(distant==null,"no desktop sedge on compact terrain")
+		return
+	var fine:=w.get_node_or_null("SedgeAndChips") as MultiMeshInstance3D
+	check(fine!=null and distant!=null,"both near and distant ground cover")
+	if not fine or not distant:return
+	var detail:ShaderMaterial=w.skyline.underfoot
+	var field:=distant.multimesh
+	var side:int=detail.get_shader_parameter("field_side")
+	check(side>0 and field.instance_count==2*side*side,"two complete sedge grids")
+	check(field.mesh.surface_get_material(0)==detail and fine.multimesh.mesh.surface_get_material(0)==detail,"shared local snow and cover")
+	check(field.mesh.surface_get_array_len(0)<fine.multimesh.mesh.surface_get_array_len(0),"simplified meadow geometry")
+	check(w.skyline.terrain.get_shader_parameter("sedge_enabled") and w.skyline.grass.get_shader_parameter("sedge_range")>0.,"meadow matches ground and verge")
+
+# Add -- --full for the three rendered divides in a headless run.
+func check_divides(w:Variant,at_summit:bool)->Array:
+	check_meadow(w)
+	var top:float=w.SUMMIT_Y
+	var heights:PackedFloat32Array=w.rel
+	var peak:Vector2=w.routes.nodes.peak if at_summit else Vector2.ZERO
+	if at_summit:check(absf(w.ground_y(peak)-top)<.01,"summit datum")
+	var higher:=0
+	var width:int=w.nx
+	for i in heights.size():
+		if heights[i]<top:continue
+		var p:Vector2=w.offset+Vector2(i%width,floori(float(i)/width))
+		# The stones of the level summit court share an 8 m terrain patch.
+		if not at_summit or p.distance_squared_to(peak)>64. or heights[i]>top+.01:higher+=1
+	check(higher==0,"no higher ground outside the summit court")
+	var bands:=[]
+	if DisplayServer.get_name()=="headless" and "--full" not in w.trial:return bands
+	for ob in w.get_children():
+		if ob is MeshInstance3D and ob.mesh!=null and ob.mesh.get_surface_count()>0:
+			if ob.mesh.surface_get_material(0)!=w.skyline.range_mat:continue
+			check(ob.get_aabb().end.y<top,"external divide below summit")
+			bands.append(ob.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX])
+	check(bands.size()==3,"three surrounding divides")
+	return bands
+
 func paths(w:Variant)->void:
 	var r:Variant=w.routes
 	for row in [["start",1450],["shoulder",520],["sill",640],["view",250]]:
@@ -100,6 +143,10 @@ func paths(w:Variant)->void:
 		var lake:=Vector2(1612+dx,-884)
 		check(w.water(lake) and sight(w,r.nodes.shoulder,lake)>0.,"shoulder lake "+str(dx))
 	check(sight(w,r.nodes.lower,Vector2(1612,-884))<0.,"stone sill")
+	var floor_y:float=w.ground_y(Vector2(1612,-884))
+	for x in [1598,1610,1640]:
+		var lip:=Vector2(x,-967)
+		check(w.ground_y(lip)>floor_y+22. and not w.water(lip),"cirque headwall "+str(x))
 	var mid:Vector2=r.nodes.saddle
 	r.locate(mid+Vector2(3,6))
 	var chosen:int=r.current
@@ -116,6 +163,8 @@ func branches(w:Variant)->void:
 	var r:Variant=w.routes
 	check(w.nearby(r.CAIRNS)==["cairns","千仙阵"] and not r.nodes.has("cairns"),"scenery is not a junction")
 	check(w.get_node("TraverseLandmarks").get_meta("cairns",0)>=24,"scattered cairn groups")
+	var field:=w.get_node_or_null("StoneField") as MeshInstance3D
+	check(field!=null and field.mesh!=null and field.mesh.get_surface_count()==1,"batched cairn stones")
 	var markers:=0
 	for child in w.get_children():
 		if child is MultiMeshInstance3D and child.name.begins_with("Inscription"):
@@ -166,6 +215,10 @@ func ridge_views(w:Variant)->void:
 			sim.trail.adjust_weather()
 			w.snowpack.depth=.75 if season==2 else 0.
 			w.snowpack._sync()
+			if w.skyline.underfoot:
+				var detail:ShaderMaterial=w.skyline.underfoot
+				check(is_equal_approx(detail.get_shader_parameter("snow_depth"),w.snowpack.depth),"ground detail snow")
+				check(is_equal_approx(detail.get_shader_parameter("season_tint"),float(season-1)),"ground detail season")
 			await shot("teeth-winter" if season==2 else "teeth-autumn")
 		sim.trail.season=old_season
 		sim.trail.adjust_weather()
@@ -263,19 +316,83 @@ func chart(ch:int)->void:
 	await process_frame
 	check(sim.overlay=="","close map")
 
+func weather_sequence()->void:
+	# Sample the real visual filter against a fixed sequence, without advancing
+	# simulation or overwriting the player's forecast and restored sky.
+	var old:Variant=sim.core
+	var sky:Dictionary=sim.atmosphere
+	var weather:Dictionary=sim.reading
+	var target:Vector2=sim.cloud_target
+	sim.atmosphere={}
+	sim.reading={}
+	sim.core=preload("res://survival/Core.gd").new()
+	sim.core.begin(4817)
+	sim.core.choose_season(1,"",4817)
+	sim.core.plan=[[0.,"clear"],[40.,"rain"],[100.,"clear"],[210.,"snow"],[286.,"fog"],[376.,"clear"],[550.,"wind"]]
+	sim.core.state.weather_exposure=1.
+	var wet:=.13
+	var max_step:=0.
+	var unchanged:=true
+	for i in 900:
+		sim.core.state.elapsed=i*.5
+		var actual:Dictionary=sim.core.weather()
+		sim.read_weather(0.,0.)
+		var before:Dictionary=sim.atmosphere.duplicate()
+		for j in 5:sim._update_atmosphere(.1)
+		var a:Dictionary=sim.atmosphere
+		unchanged=unchanged and actual==sim.core.weather()
+		for key:String in ["rain","fog","sky_density","low_clouds"]:
+			max_step=maxf(max_step,absf(a[key]-before[key]))
+		wet=preload("res://surfaces/Daylight.gd").surface_wetness(wet,a.rain,a.sky_density,.5)
+		if i==68:check(a.sky_density>actual.sky_density+.07 and a.rain==0.,"cloud before first drops")
+		if i==100:check(a.rain>.05 and a.rain<.25,"drizzle onset")
+		if i==152:check(a.rain>.9 and wet>.8,"storm at full strength")
+		if i==296:check(a.rain<.001 and wet>.3,"wet stones linger after rain")
+		if i==366:check(wet<.15,"dry shoulder after clearing")
+		if i==500:check(a.snowfall>.98 and a.rain>.5,"windblown snow")
+		if i==640:check(a.snowfall>.98 and a.rain>0. and a.fog>.8,"last flakes in fog")
+	check(unchanged,"visual filter leaves forecast unchanged")
+	print("CLOUDS peak half-second change=",max_step)
+	check(max_step<.022,"limit half-second cloud and precipitation steps")
+	sim.core=old
+	sim.atmosphere=sky
+	sim.reading=weather
+	sim.cloud_target=target
+
+func shelter(w:Variant)->void:
+	var frame:=Transform3D(Basis(Vector3.UP,-1.081),w.at(w.routes.nodes.peak))
+	check(w.has_node("SummitWalls") and w.has_node("SummitShelter"),"summit masonry and turf eaves")
+	var spur:=w.get_node_or_null("SummitSpur") as MeshInstance3D
+	var hit:=w.find_child("SummitSpurCollision",true,false) as CollisionShape3D
+	check(spur!=null and hit!=null and not hit.disabled and hit.shape is ConcavePolygonShape3D
+		and hit.shape.get_faces()==spur.mesh.get_faces(),"summit collision matches the exposed cliff")
+	var start:=frame*Vector3(0.,.036,-.7)
+	var stop:=frame*Vector3(0.,.036,-3.85)
+	check(not w.player.test_move(Transform3D(frame.basis,start),stop-start),"player fits through stone doorway")
+	var mask:Vector3=w.skyline.rain_mat.get_shader_parameter("hut_center")
+	check(mask.distance_to(frame*Vector3(0.,0.,-4.18))<.01,"precipitation follows the roof")
+
 func run()->void:
 	sim=root.get_node("Scenario")
 	campaign=root.get_node("Campaign")
 	while sim.phase!="title":await process_frame
 	await shot("title")
-	for op in ["five","prep","check","start"]:sim.ui.screen.select(op)
-	check(sim.five and sim.full_route and sim.view().route_length==3870.,"five option")
-	check(sim.core.inventory.get("biscuit",0)==1 and sim.core.inventory.water==3 and sim.core.budget>=0,"five provisions")
+	for op in ["five","prep"]:sim.ui.screen.select(op)
+	sim.preset("empty")
+	check(sim.core.budget==1100,"valley equipment budget")
+	sim.preset("heavy")
+	check(sim.core.inventory.biscuit==5 and sim.core.inventory.water==6 and sim.core.budget==111,"heavy descent provisions")
+	sim.preset("light")
+	for op in ["check","start"]:sim.ui.screen.select(op)
+	check(sim.five and sim.full_route and sim.view().route_length==3870.+sim.DESCENT,"full route to the valley")
+	check(sim.core.inventory.get("biscuit",0)==3 and sim.core.inventory.water==6 and sim.core.budget==446,"light descent provisions")
 	await physics_frame
 	campaign.call_deferred("_open",3,{})
 	await wait_for(3)
 	var w:Variant=sim.scene
 	w.set_physics_process(false)
+	check_divides(w,false)
+	weather_sequence()
 	sim.ui.hide()
 	if not shots.is_empty():
 		w.player.position=w.at(w.M-w.FWD*11.7+w.LAT*2.3,.08)
@@ -296,6 +413,10 @@ func run()->void:
 	var p:Vector2=w.main(920)
 	w.player.position=w.at(p,.1)
 	check(sim._landmark_zone()==["rig","导向架"],"rig on arrival")
+	w.check_arrival(p,w.closest(p),.016)
+	check(not campaign.switching,"pause at the survey stand")
+	p=w.Pass.STATION[3]
+	w.player.position=w.at(p,.1)
 	var origin:Vector3=w.player.position
 	w.snowpack.depth=.48
 	var drift:float=w.skyline.drift
@@ -310,10 +431,15 @@ func run()->void:
 	w.set_physics_process(false)
 	check(origin.distance_to(w.player.position)<.15,"seam position")
 	check(absf(w.skyline.drift-drift)<.3 and absf(w.snowpack.depth-.48)<.01,"cloud and snow handoff")
+	check(is_equal_approx(w.skyline.range_mat.get_shader_parameter("snow_depth"),w.snowpack.depth),"distant snow handoff")
+	for mat:ShaderMaterial in w.skyline.fir_tints:
+		check(is_equal_approx(mat.get_shader_parameter("snow_depth"),w.snowpack.depth),"fir snow handoff")
 	w.snowpack.depth=0.
 	w.snowpack._sync()
 	check(absf(sim.core.state.energy-energy)<.1,"body handoff")
+	var divides:=check_divides(w,true)
 	paths(w)
+	shelter(w)
 	branches(w)
 	var r:Variant=w.routes
 	visit(w,r.nodes.saddle)
@@ -388,6 +514,41 @@ func run()->void:
 	w=sim.scene
 	w.set_physics_process(false)
 	visit(w,w.routes.nodes.peak)
-	check(sim.core.outcome=="success","peak")
+	check(sim.phase=="play" and w.cleared and absf(w.routes.valley_remaining()-sim.DESCENT)<.1,"peak is a waypoint")
+	w.camera.look_at(w.at(w.routes.nodes.gate,.83))
+	sim.ui.hide()
+	await shot("summit-exit")
+	sim.ui.show()
+	visit(w,w.routes.nodes.gate)
+	check(not campaign.switching and w.cleared,"explore the summit exit")
+	var bend:Vector2=w.Pass.STATION[5]
+	sim.rescue.stage="waiting"
+	visit(w,bend)
+	check(not campaign.switching,"rescue protects the summit exit")
+	sim.rescue.stage=""
+	visit(w,bend)
+	var remaining:float=w.routes.valley_remaining()
+	await wait_for(6)
+	w=sim.scene
+	w.set_physics_process(false)
+	w.routes.locate(bend)
+	shelter(w)
+	check(absf(w.routes.valley_remaining()-remaining)<.05,"descent distance is continuous")
+	var descent_divides:=check_divides(w,true)
+	if not divides.is_empty():check(divides==descent_divides,"same summit skyline across handoff")
+	visit(w,w.routes.nodes.woods)
+	await chart(6)
+	charge=sim.core.state.battery
+	sim.core.state.battery=0.
+	sim.ui.set_overlay("map")
+	check(sim.view().paper_map and not sim.view().nav_ok,"unpowered descent map")
+	sim.ui.set_overlay("map")
+	sim.core.state.battery=charge
+	sim.core.state.down=true
+	visit(w,w.routes.nodes.valley)
+	check(sim.phase=="play" and not w.cleared,"no finish while down")
+	sim.core.state.down=false
+	visit(w,w.routes.nodes.valley)
+	check(sim.core.outcome=="success" and sim.chapter_id==6,"valley")
 	print("TRAVERSE checks=",checks," failures=",failures)
 	quit(1 if failures else 0)

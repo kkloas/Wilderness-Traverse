@@ -70,15 +70,120 @@ func slopes()->void:
 	for i in 60:
 		if i%20==0:b.stroke(KEY_W)
 		b.advance(1./60.,env,c.state,true,true,false,0.)
-	check(b.boost_step==0.,"tired riders cannot chain power")
+	check(b.boost_step==0. and b.sprint_blend()==0.,"tired riders cannot chain power or sprint")
 	b.speed=7.;b.cadence=1.3
 	var gravel:=absf(b.bumps(.8))
 	check(gravel>absf(b.bumps(.1))*5. and gravel<.065,"bounded gravel shake")
 	b.speed=2.
 	check(absf(b.bumps(.8))<gravel*.25,"slower is smoother")
 
+func bike_sprint()->void:
+	var c:Variant=kit()
+	var b:=Bike.new()
+	var env:={"slope":0.,"downhill":0.,"terrain":"trail","loose":0.}
+	for i in 180:b.advance(1./60.,env,c.state,false,true,false,0.)
+	check(b.sprint_blend()==0. and b.speed==0.,"Shift alone cannot store power")
+	for i in 360:b.advance(1./60.,env,c.state,true,false,false,0.)
+	var cruise:=b.speed
+	var normal:float=env.pedal
+	for i in 12:b.advance(1./60.,env,c.state,true,true,false,0.)
+	check(b.sprint_blend()==0. and env.pedal==normal,"tap does not sprint")
+	for i in 69:b.advance(1./60.,env,c.state,true,true,false,0.)
+	var halfway:=b.speed
+	var effort:float=env.pedal
+	check(halfway>cruise and absf(b.sprint_blend()-.5)<.02,"progressive power")
+	var remaining:=ceili((Bike.SPRINT_TIME-b.sprint_time)*60.)
+	for i in remaining+1:b.advance(1./60.,env,c.state,true,true,false,0.)
+	check(b.sprint_blend()==1. and b.speed>halfway and normal<effort and effort<(normal+env.pedal)*.5,"late sprint costs more")
+	for i in 720:
+		b.advance(1./60.,env,c.state,true,true,false,0.)
+		if i%30==29:c.tick(.5,env,{"mode":"ride"})
+	var top:=b.speed
+	print("BIKE km/h cruise=",cruise*3.6," halfway=",halfway*3.6," sprint=",top*3.6," risk=",c.state.risk," stamina=",c.state.stamina)
+	check(absf(top*3.6-38.)<.2 and c.falls==0 and c.tilt==0,"stable dry sprint")
+	b.advance(1./60.,env,c.state,true,false,false,0.)
+	check(b.sprint_blend()==0. and b.speed<top and b.speed>top-.1 and env.pedal==normal,"release keeps momentum")
+	for i in 180:b.advance(1./60.,env,c.state,true,true,false,0.)
+	b.advance(1./60.,env,c.state,false,true,false,0.)
+	check(b.sprint_blend()==0. and env.pedal<normal and b.speed>cruise,"coast clears sprint")
+	for i in 180:b.advance(1./60.,env,c.state,true,true,false,0.)
+	b.advance(.25,env,c.state,true,true,true,0.)
+	check(b.brake and b.sprint_blend()==0. and b.speed<top-1. and env.pedal<normal,"brake overrides sprint")
+	env.downhill=.5
+	for i in 240:b.advance(1./60.,env,c.state,false,false,false,0.)
+	check(b.speed*3.6>40. and b.speed*3.6<=48.01,"a sustained descent passes the old limit")
+	for i in 120:b.advance(1./60.,env,c.state,false,false,false,0.)
+	check(b.speed*3.6>47.5 and b.speed*3.6<=48.01,"gravity approaches 48 km/h")
+	print("BIKE downhill km/h=",b.speed*3.6)
+	env.downhill=0.
+	for surface:String in ["trail","scree","wet_rock"]:
+		b.reset_controls()
+		b.speed=0.
+		env.terrain=surface
+		env.loose=.32
+		env.rain=1. if surface=="wet_rock" else 0.
+		for i in 360:b.advance(1./30.,env,c.state,true,true,false,0.)
+		print("BIKE loose ",surface," km/h=",b.speed*3.6)
+		check(b.speed<top-.5 and b.speed>0.,"traction limits sprint on "+surface)
+		top=b.speed
+	var corner:Variant=kit()
+	corner.tick(1.5,{"terrain":"trail","bike_speed":cruise,"steer":1.},{"mode":"ride"})
+	check(corner.tilt==0,"cruising turn stays controlled")
+	corner=kit()
+	var turn:={"terrain":"trail","bike_speed":8.9,"steer":1.}
+	corner.tick(1.5,turn,{"mode":"ride"})
+	check(corner.state.risk>27. and corner.tilt==0,"fast turn shows balance arc before lean")
+	corner.tick(.5,turn,{"mode":"ride"})
+	check(corner.tilt!=0 and corner.falls==0,"sustained fast turn leans before falling")
+
+func bike_momentum(tour:bool)->void:
+	var c:=Core.new()
+	c.begin(4817,"balanced","clear")
+	c.set_route(true,"clear")
+	c.choose_season(0,"clear")
+	c.touring=tour
+	var b:=Bike.new()
+	var env:={"slope":0.,"downhill":0.,"terrain":"trail","loose":0.}
+	b.rider(c,env)
+	# Start from rest, then ride across a small rise and a series of real climbs.
+	for i in 120:b.advance(1./30.,env,c.state,true,true,false,0.)
+	var early:=b.speed*3.6
+	for i in 120:b.advance(1./30.,env,c.state,true,true,false,0.)
+	var flat:=b.speed*3.6
+	check(early>27. and early<32. and flat>37. and flat<38.2,"flat run-up takes several seconds")
+	env.slope=.06
+	b.rider(c,env)
+	for i in 9:b.advance(1./30.,env,c.state,true,true,false,0.)
+	var rise:=b.speed*3.6
+	check(rise>flat-1.5,"short rise preserves momentum")
+	for i in 90:
+		env.slope=.24 if i%30<15 else 0.
+		b.rider(c,env)
+		b.advance(1./30.,env,c.state,true,true,false,0.)
+	var hills:=b.speed*3.6
+	check(hills<flat-4. and b.sprint_blend()==1.,"repeated climbs shed the extra speed")
+	env.downhill=.5
+	# Coast without power, tapping against the lean when the balance warning appears.
+	for i in 240:
+		b.rider(c,env)
+		env.counter=-c.tilt if i%15<3 else 0
+		b.advance(1./30.,env,c.state,false,false,false,env.counter)
+		if i%15==14:c.tick(.5,env,{"mode":"ride"})
+	var downhill:=b.speed*3.6
+	check(absf(downhill-48.)<.1 and c.falls==0,"controlled coast to the downhill limit")
+	check(c.saves==0 if tour else c.saves>0,"only survival needs countersteering")
+	print("BIKE tour=",tour," km/h 4s=",early," 8s=",flat," rise=",rise," hills=",hills," descent=",downhill," saves=",c.saves)
+	env.loose=.32
+	b.advance(1./30.,env,c.state,false,false,false,0.)
+	check(b.speed*3.6>47. and b.speed*3.6<downhill,"no speed snap entering gravel")
+	for i in 90:b.advance(1./30.,env,c.state,false,false,false,0.)
+	check(b.speed*3.6<=39.61,"gravel limits downhill speed")
+
 func mechanics()->void:
 	slopes()
+	bike_sprint()
+	bike_momentum(false)
+	bike_momentum(true)
 	var cost:={}
 	for mode:String in ["walk","jog","fast"]:
 		var c:Variant=kit()
@@ -251,8 +356,12 @@ func run()->void:
 	await tap(KEY_M)
 	await frames(20)
 	key(KEY_W,true)
+	key(KEY_SHIFT,true)
 	await frames(70)
 	check(sim.bike.speed>1. and sim.last_move_mode=="ride","pedal")
+	check(sim.bike.sprint_blend()>.2 and sim.bike.sprint_blend()<.7,"real Shift builds power")
+	await snap("accelerating")
+	key(KEY_SHIFT,false)
 	await tap(KEY_M)
 	check(not paused,"cannot read at speed")
 	check(sim.bike.boost_step==0.,"holding W is not tapping")

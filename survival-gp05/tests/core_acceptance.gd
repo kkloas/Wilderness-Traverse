@@ -11,6 +11,7 @@ func _initialize() -> void:
 	var clear := 0
 	var worst := 100.
 	var openings := {}
+	var first_snacks := {}
 	for i: int in range(100):
 		var c := Core.new()
 		c.begin(i,"balanced")
@@ -31,14 +32,27 @@ func _initialize() -> void:
 			min_s=minf(min_s,real);max_s=maxf(max_s,real)
 		worst=minf(worst,float(c.state.hp))
 		verify(c.state.hp>=0. and c.state.stamina>=0. and c.state.battery>=0.,"bounds "+str(i))
+		var previous := c.inventory.duplicate()
+		var found := c.search_camp("forest_hut")
+		verify(found.size()==2 and found.get("water")==1,"first hut water "+str(i))
+		for id in found:
+			if id!="water":
+				verify(id in ["biscuit","bar","snickers","trail_mix"] and found[id]==1,"one packaged snack")
+				first_snacks[id]=true
+			previous[id]=int(previous.get(id,0))+1
+		verify(c.search_camp("forest_hut").is_empty() and c.inventory==previous,"first hut only once")
 	verify(clear>=90,"standard viability")
 	verify(openings.size()==4,"weather diversity")
+	verify(first_snacks.size()>1,"first hut snack variety")
 	var a := Core.new()
 	var b := Core.new()
 	a.begin(12); b.begin(12)
 	verify(a.forecast()==b.forecast(),"seed repeat")
 	verify(a.search_camp("test")==b.search_camp("test"),"loot repeat")
 	verify(a.search_camp("test").is_empty(),"loot once")
+	verify(a.search_camp("forest_hut")==b.search_camp("forest_hut"),"seeded first hut")
+	a.loot_seed=88
+	verify(a.loot_rng("litter:lee").seed!=b.loot_rng("litter:lee").seed and a.forecast()==b.forecast(),"loot seed independent of weather")
 	verify(a.buy("water"),"water buy")
 	var starting_weight: float=a.weight()
 	verify(a.use("water") and absf(a.weight()-starting_weight+.5)<.001,"water consumes weight")

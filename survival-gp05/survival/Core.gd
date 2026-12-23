@@ -1,16 +1,24 @@
 extends RefCounted
 
 const Hikers=preload("res://survival/Hikers.gd")
+const Regional=preload("res://survival/RegionalWeather.gd")
 
 # Long passage keeps real-time heartbeat, short effects and sprint thresholds.
 var expedition:=false
+var touring:=false
 var catalog: Dictionary = {}
 var inventory: Dictionary = {}
 var pole_count := 0
 var season:=-1
 var mountain:=preload("res://survival/MountainFront.gd").new()
 var sprint_seconds:=0.
+var low_stamina_time:=0.
+var depleted_time:=0.
+var climb_spent:=0.
 var tilt:=0
+# Warnings can start between half-second survival updates.
+const BALANCE_WINDOW:=1.5
+var balance_grace:=0.
 var falls:=0
 var saves:=0
 var fall_time:=-50.
@@ -20,6 +28,7 @@ var recent_gain:=0.
 var fatal_reason:=""
 const BEDDING:=["pad","sleeping_bag","blanket","sit_pad"]
 const PARTS:={"head":"头部","chest":"胸腹","arm_l":"左臂","arm_r":"右臂","leg_l":"左腿","leg_r":"右腿","ankle_l":"左踝","ankle_r":"右踝"}
+const LIMP_ONLY:=45.
 const NO_SUPPORT:=50.
 const TRAUMA:=["无伤","擦伤","扭伤","重度扭伤","骨折"]
 
@@ -43,7 +52,7 @@ func _grade(part:String)->void:
 		state.trend.erase(part)
 		_event("recovered:"+part)
 	elif state.wounds.get(part,0)!=4:
-		state.wounds[part]=3 if amount>=NO_SUPPORT else (2 if amount>=25. else 1)
+		state.wounds[part]=3 if amount>=LIMP_ONLY else (2 if amount>=25. else 1)
 
 func trauma_label(part:String)->String:
 	var level:=int(state.wounds.get(part,0))
@@ -57,7 +66,7 @@ func _support()->void:
 		if not (key.begins_with("ankle") or key.begins_with("leg")):continue
 		var value:=float(state.damage[key])
 		var broken:bool=state.wounds[key]==4
-		state.injury=maxi(state.injury,3 if broken or value>=NO_SUPPORT else (2 if value>=25. else 1))
+		state.injury=maxi(state.injury,3 if broken or value>=LIMP_ONLY else (2 if value>=25. else 1))
 		# Never auto-stand when recovery crosses the load-bearing threshold.
 		if value>=NO_SUPPORT or (broken and not state.fixed):state.down=true
 
@@ -79,7 +88,26 @@ func can_rise()->bool:
 			if state.damage[part]>=NO_SUPPORT or (state.wounds[part]==4 and not state.fixed):return false
 	return true
 
-func _recover(dt:float,moving:bool,running:bool,resting:bool,tent:bool,descent:float)->void:
+func arm_hurt()->bool:
+	return state.wounds.has("arm_l") or state.wounds.has("arm_r")
+
+# Pain relief permits effort, never removes damage. A wrap limits further strain.
+func strain(mode:String,env:Dictionary,dt:float)->float:
+	if state.injury<=0 or state.down or touring:return 0.
+	var rough:=str(env.get("terrain","")) in ["scree","boulder","wet_rock","snow"]
+	var force:=1.+.38*minf(1.5,load_ratio())+(.42 if rough else 0.)
+	force+=.8*float(env.get("downhill",0.))
+	var work:=0.
+	if mode=="ride":
+		work=clampf(float(env.get("pedal",.35))-.35,0.,1.65)*.7
+	elif mode=="jog":work=.64
+	elif mode=="fast":work=1.55
+	if work<=0.:return 0.
+	var load:=work*force*(.56 if state.wrap>0. else 1.)
+	state.hp=maxf(0.,state.hp-dt*load*(.13 if state.injury==1 else .23))
+	return load*6.
+
+func _recover(dt:float,moving:bool,strain_rate:float,resting:bool,tent:bool,descent:float)->void:
 	if not state.damage.is_empty():
 		var resting_body:bool=not moving and (resting or state.down)
 		var care:float=(1. if state.spray>0. else 0.)+(3. if state.wrap>0. else 0.)
@@ -92,8 +120,8 @@ func _recover(dt:float,moving:bool,running:bool,resting:bool,tent:bool,descent:f
 				change=1.+care+(1.5 if tent else 0.)
 				if broken and state.fixed:change=maxf(change,4.)
 			elif moving and leg and not state.down:
-				if running:change=-6.
-				elif descent>.26:change=-3. if load_ratio()>.55 else -1.
+				if strain_rate>0.:change=-strain_rate
+				elif descent>.26:change=(-3. if load_ratio()>.55 else -1.)*(.56 if state.wrap>0. else 1.)
 			elif not leg and not moving:change=.5
 			var floor_value:=0.
 			if broken:floor_value=42. if state.fixed else NO_SUPPORT
@@ -105,6 +133,7 @@ func _recover(dt:float,moving:bool,running:bool,resting:bool,tent:bool,descent:f
 	state.wrap=maxf(0.,state.wrap-dt)
 
 func impact(speed:float,drop:float,collision:bool,side:float,uncontrolled:=0.)->void:
+	if touring:return
 	var force:=maxf(speed*(1. if collision else .79),sqrt(maxf(0.,drop)*14.))
 	# A slope runout is not free fall. Only count height lost without control.
 	force=maxf(force,sqrt(10.*uncontrolled))
@@ -136,11 +165,21 @@ func altitude_load(dt:float,rest:bool,running:bool)->void:
 	stress+=minf(12.,state.ascent*.006)+(14. if running else 0.)
 	if state.buffs.altitude>0.:stress*=.8
 	var target:=clampf(exposure*stress*(.38 if rest else 1.),0.,100.)
-	if state.wounds.has("head"):target=minf(100.,target+18.)
-	state.dizzy=move_toward(state.dizzy,target,dt*(1.9 if rest else 1.1))
-	# Head trauma can cause dizziness without altitude symptoms.
-	var burden:=minf(state.dizzy,exposure*stress)
-	state.altitude_stage=3 if burden>=74. else (2 if burden>=50. else (1 if burden>=28. else 0))
+	# Only altitude strain can start or renew an episode. Rest lowers its severity
+	# gradually even when climbing stops and heart rate has already settled.
+	var treated:bool=rest and state.altitude_med_until>0. and state.elapsed<=state.altitude_med_until
+	var rate:=1.9 if rest else 1.1
+	if state.altitude_linger>0. and state.dizzy>target:
+		rate=1.45 if treated else (1. if rest else .55)
+	var dizziness:=minf(100.,target+(18. if state.wounds.has("head") else 0.))
+	state.dizzy=move_toward(state.dizzy,dizziness,dt*rate)
+	if exposure<=0.:
+		state.altitude_linger=0.
+	elif target>=28. and state.dizzy>=28.:
+		state.altitude_linger=300.
+	else:
+		state.altitude_linger=maxf(0.,state.altitude_linger-dt*(5. if treated else 1.))
+	_sync_altitude()
 
 func illness_step(dt:float,air:float,rest:bool,sheltered:bool)->void:
 	# Fictional exposure meter. Recovery needs sustained warmth and dry layers.
@@ -170,6 +209,7 @@ var equipped: Dictionary = {}
 var state: Dictionary = {}
 var budget := 1000
 var seed_value := 1
+var loot_seed := 1
 var persona: Array = [70.,3.,4.,4.]
 var camps: Dictionary = {}
 var plan: Array = []
@@ -184,14 +224,14 @@ var carrying_bike:=false
 var outcome := ""
 var profiles := Hikers.STATS
 const WEAR_SLOTS := ["outer","mid","insulation","leg","face","eyes","head","hands"]
-const BUFF_KEYS := ["satiety","electrolyte","painkiller","warmer","caffeine","altitude","blister","foot_warmer","fever","plastic_wrap"]
+const BUFF_KEYS := ["satiety","electrolyte","painkiller","warmer","caffeine","altitude","blister","foot_warmer","fever","plastic_wrap","shroom_trip","stomach_upset"]
 const WX := {
-	"clear":{"temperature":7.,"wind":2.,"rain":0.,"visibility":180.},
-	"overcast":{"temperature":4.,"wind":4.,"rain":0.,"visibility":120.},
-	"fog":{"temperature":2.,"wind":3.,"rain":0.,"visibility":12.},
-	"wind":{"temperature":2.,"wind":12.,"rain":0.,"visibility":100.},
-	"rain":{"temperature":0.,"wind":6.,"rain":1.,"visibility":50.},
-	"snow":{"temperature":-3.,"wind":8.,"rain":.6,"visibility":25.}}
+	"clear":{"temperature":7.,"wind":2.,"rain":0.,"visibility":180.,"humidity":.48,"sky_density":.21,"low_clouds":.12,"fog":0.},
+	"overcast":{"temperature":4.,"wind":4.,"rain":0.,"visibility":120.,"humidity":.73,"sky_density":.56,"low_clouds":.84,"fog":0.},
+	"fog":{"temperature":2.,"wind":3.,"rain":0.,"visibility":12.,"humidity":.98,"sky_density":.71,"low_clouds":.77,"fog":1.},
+	"wind":{"temperature":2.,"wind":12.,"rain":0.,"visibility":100.,"humidity":.56,"sky_density":.65,"low_clouds":.84,"fog":0.},
+	"rain":{"temperature":0.,"wind":6.,"rain":1.,"visibility":50.,"humidity":.96,"sky_density":.88,"low_clouds":1.,"fog":0.},
+	"snow":{"temperature":-3.,"wind":8.,"rain":.6,"visibility":25.,"humidity":.88,"sky_density":.93,"low_clouds":1.,"fog":0.}}
 const GROUND := {"trail":[1.,1.,.1],"grass":[.95,1.05,.18],"scree":[.75,1.3,.65],"boulder":[.55,1.5,.92],"wet_rock":[.65,1.35,.82],"snow":[.7,1.4,.62]}
 
 func cycle_poles() -> bool:
@@ -201,15 +241,20 @@ func cycle_poles() -> bool:
 
 func begin(seed: int, character: String = "balanced", weather_override: String = "") -> void:
 	pole_count = 0
+	touring=false
 	mountain.configure(seed,-1)
-	season=-1;sprint_seconds=0.;tilt=0;falls=0;saves=0;fall_time=-50.;frost=0.
+	season=-1;sprint_seconds=0.;tilt=0;balance_grace=0.;falls=0;saves=0;fall_time=-50.;frost=0.
+	low_stamina_time=0.;depleted_time=0.;climb_spent=0.
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://survival/Data.json"))
 	assert(parsed is Dictionary, "Missing survival catalog")
 	catalog = parsed
 	persona = profiles.get(character, profiles.balanced)
 	seed_value = seed
+	loot_seed = seed
 	budget = 1000
 	inventory.clear()
+	# Already counted in the fixed 1.75 kg of personal equipment.
+	inventory.phone=1
 	equipped.clear()
 	camps.clear()
 	log_events.clear()
@@ -221,8 +266,10 @@ func begin(seed: int, character: String = "balanced", weather_override: String =
 	cheap_backup_used = false
 	carrying_bike=false
 	outcome = ""
-	state = {"hp":100., "stamina":100., "temperature":37., "energy":85., "hydration":85., "fatigue":0., "wetness":0., "stress":0., "injury":0, "risk":0., "battery":100., "elapsed":0., "world_minutes":660., "distance":0., "night":false, "hr":72., "hr_trend":0, "exertion_strained":false, "sprint_locked":false, "trash_kg":0., "lnt_count":0, "filter_cd":0., "poncho_wind_t":0., "fake_shell_rain_t":0., "fake_shell_soaked":false, "umbrella_wind_t":0., "toothpaste_left":0, "dropped_biscuits":0, "biscuit_regret_shown":false, "photos":{}, "last_use_note":"", "buffs":{"satiety":0., "electrolyte":0., "painkiller":0., "warmer":0., "caffeine":0., "altitude":0., "blister":0., "foot_warmer":0., "fever":0., "plastic_wrap":0.}}
+	state = {"hp":100., "stamina":100., "temperature":37., "energy":85., "hydration":85., "fatigue":0., "wetness":0., "stress":0., "injury":0, "risk":0., "battery":100., "elapsed":0., "world_minutes":660., "distance":0., "night":false, "hr":72., "hr_trend":0, "exertion_strained":false, "sprint_locked":false, "trash_kg":0., "lnt_count":0, "filter_cd":0., "poncho_wind_t":0., "fake_shell_rain_t":0., "fake_shell_soaked":false, "umbrella_wind_t":0., "toothpaste_left":0, "dropped_biscuits":0, "biscuit_regret_shown":false, "photos":{}, "last_use_note":"", "buffs":{"satiety":0., "electrolyte":0., "painkiller":0., "warmer":0., "caffeine":0., "altitude":0., "blister":0., "foot_warmer":0., "fever":0., "plastic_wrap":0., "shroom_trip":0., "stomach_upset":0.}}
 	state.merge({"bedding":{},"wounds":{},"damage":{},"trend":{},"down":false,"spray":0.,"wrap":0.,"fixed":false,"ascent":0.,"altitude":1480.,"dizzy":0.,"altitude_stage":0,"cold_load":0.,"illness":0})
+	state.merge({"altitude_linger":0.,"altitude_med_until":0.})
+	state.merge({"phone_cold_load":0.,"phone_frozen":false,"frozen_battery":0.,"thaw":0.,"delirium":0.,"delirium_triggered":false,"undressed":false,"heat_prompt":0.,"cold_reminder":0.,"resisted_delirium":false})
 	elevation_ref=INF;recent_gain=0.;fatal_reason=""
 	if weather_override == "clear":
 		plan = [[0., "clear"], [9999., "clear"], [19999., "clear"]]
@@ -244,21 +291,19 @@ func set_route(full:bool, weather_override:String)->void:
 		var front:String=plan[1][1]
 		plan=[[0.,plan[0][1]],[plan[1][0]*1.8,front],[plan[2][0]*1.55,"overcast"],[1450.,front],[1740.,"overcast"]]
 
-func choose_season(index:int,override_weather:String="")->void:
+func choose_season(index:int,override_weather:String="",outing_seed:Variant=null)->void:
 	season=clampi(index,0,2)
-	mountain.configure(seed_value,season if override_weather.is_empty() else -1)
-	if override_weather!="":return
-	var rng:=RandomNumberGenerator.new()
-	rng.seed=seed_value
-	var scale:=rng.randf_range(.89,1.08)*(1. if expedition else .43)
-	var fronts:Array=[
-		[[0,"clear"],[198,"overcast"],[292,"rain"],[404,"clear"],[792,"fog"],[877,"overcast"],[1128,"wind"],[1205,"clear"]],
-		[[0,"overcast"],[149,"fog"],[271,"rain"],[410,"clear"],[610,"wind"],[819,"overcast"],[935,"rain"],[1130,"fog"],[1305,"wind"],[1500,"overcast"]],
-		[[0,"overcast"],[78,"wind"],[174,"snow"],[368,"fog"],[468,"overcast"],[539,"snow"],[735,"wind"],[842,"fog"],[1010,"snow"],[1179,"wind"],[1280,"overcast"],[1375,"snow"]]]
-	plan=[]
-	for row in fronts[season]:plan.append([float(row[0])*scale,row[1]])
+	var weather_seed:=seed_value if outing_seed==null else int(outing_seed)
+	mountain.configure(weather_seed,season if override_weather.is_empty() else -1)
+	if override_weather!="":
+		state.erase("weather_seed")
+		state.erase("weather_exposure")
+		state.erase("weather_moisture")
+		return
+	plan=Regional.start(state,season,weather_seed)
 
 func fall(hard:bool)->void:
+	if touring:return
 	falls+=1
 	fall_time=state.elapsed
 	state.hp=maxf(0.,state.hp-(12. if hard else 5.))
@@ -285,6 +330,14 @@ func _check_fragile_on_fall() -> void:
 		_event("watermelon_smashed")
 		state["last_use_note"] = "摔跤把包里的西瓜摔稀碎，流了一身西瓜汁！"
 
+func warn_lean(level:float,side:float)->void:
+	if touring or state.down:return
+	state.risk=maxf(state.risk,minf(level,94.))
+	if tilt!=0:return
+	balance_grace=BALANCE_WINDOW
+	tilt=int(signf(side)) if absf(side)>.08 else (1 if sin(seed_value+state.distance*.23)>0. else -1)
+	_event("unstable_footing")
+
 func balance_step(dt:float,mode:String,env:Dictionary,ground:float,rain:float,wind:float,stab:float)->void:
 	if state.down:
 		state.risk=0.
@@ -293,6 +346,9 @@ func balance_step(dt:float,mode:String,env:Dictionary,ground:float,rain:float,wi
 	var sprint:=mode=="fast"
 	var jogging:=mode=="jog"
 	var riding:=mode=="ride"
+	if riding and env.get("bike_air",false):return
+	# Trail.drive owns the warning timer while traversing a slippery slope.
+	if env.get("slope_warning",false):return
 	var careful:=mode=="careful"
 	var moving:=mode!="idle"
 	var down:=float(env.get("downhill",0.))
@@ -310,10 +366,21 @@ func balance_step(dt:float,mode:String,env:Dictionary,ground:float,rain:float,wi
 	elif riding:
 		var v:=float(env.get("bike_speed",0.))
 		var turn:=absf(float(env.get("steer",0.)))
-		var uphill:=smoothstep(.16,.53,slope)*(1.-smoothstep(1.25,3.65,v))
-		var downhill:=smoothstep(.08,.60,down)*smoothstep(2.1,7.2,v)
-		hazard=hazard*.43+v*v*(.006+rough*.058+wet*.02+turn*(.014+.012*wet)+down*.028)+rough*.61
-		hazard+=uphill*(2.3-.98*float(env.get("strokes",0.)))+1.45*downhill
+		var pack:=bike_load()
+		var strength:=bike_strength()
+		var uphill:=bike_grade(slope)
+		var downhill:=bike_grade(down)*smoothstep(2.1,6.8,v)
+		var cadence:=float(env.get("strokes",0.))
+		# On a smooth trail the extra high-speed risk comes from steering.
+		var bumps:=maxf(0.,rough-float(GROUND.trail[2]))
+		hazard=hazard*.43+v*v*(.006+bumps*.058+wet*.02+turn*(.020+.012*wet)+down*.028)+rough*.61
+		hazard+=uphill*(1.55+.84*(1.-smoothstep(1.25,3.65,v)))*(1.-.87*cadence)+1.45*downhill
+		hazard+=wet*.68*smoothstep(2.,5.,v)
+		hazard+=(.23*state.injury+(.26 if arm_hurt() else 0.))*smoothstep(.5,4.,v)
+		# A high pack shifts the centre of mass even before the rider starts turning.
+		hazard+=pack*(.34+smoothstep(1.,6.,v)*.44+turn*.55+wet*.34)
+		hazard+=.18*smoothstep(.75,1.15,pack)
+		hazard*=1.-.23*strength+.12*pack+.24*smoothstep(0.,25.,25.-state.stamina)
 		if v<.6:hazard*=.25
 	elif mode=="carry":hazard+=.17
 	hazard*=stab*[.86,1.,1.14][season]
@@ -332,12 +399,12 @@ func balance_step(dt:float,mode:String,env:Dictionary,ground:float,rain:float,wi
 		var steady:=float(env.get("steady",0.))
 		var counter:=bool(env.get("countersteer",false))
 		if v<.6:delta=-38.
-		elif steady>.1:delta=-36.-24.*steady
-		elif bool(env.get("brake",false)):delta=-24.
+		elif steady>.1:delta=-30.-25.*steady
+		elif bool(env.get("brake",false)):delta=-24.+16.*smoothstep(3.,8.,v)*minf(1.,wet+bike_load())
 		else:
 			delta=clampf((hazard-.74)*19.,-16.,44.)
 			if tilt!=0 and int(env.get("counter",0))*tilt>0:delta=minf(delta+12.,48.)
-		if tilt!=0 and counter:delta=minf(delta,-40.)
+		if tilt!=0 and counter:delta=minf(delta,-40.-8.*(float(persona[3])-4.))
 	elif jogging:
 		if tilt!=0 and hazard<1.10:delta=minf(delta,-9.)
 	elif not sprint:
@@ -348,17 +415,21 @@ func balance_step(dt:float,mode:String,env:Dictionary,ground:float,rain:float,wi
 	if float(state.elapsed)-fall_time<3.:delta=minf(delta,0.)
 	state.risk=clampf(old+dt*delta,0.,100.)
 	if state.risk>=(38. if riding else 53.) and tilt==0:
-		tilt=1 if sin(seed_value+state.distance*.23)>0. else -1
-		_event("unstable_footing")
+		warn_lean(state.risk,0.)
 	elif tilt!=0 and state.risk<(21. if riding else 32.):
 		tilt=0
 		saves+=1
+	# Test before subtracting. An impact immediately before this tick must
+	# still leave the player three full half-second intervals to respond.
+	if tilt!=0 and balance_grace>0.:
+		state.risk=minf(state.risk,99.)
+		balance_grace=maxf(0.,balance_grace-dt)
 	if state.risk>=100. and riding:
 		impact(maxf(3.2,float(env.get("bike_speed",0.))*1.17),0.,true,float(tilt))
 	elif state.risk>=100.:fall(down>.21 or rough>.49 or wet>.55 or state.stamina<41. or falls%2==1)
 
 func buy(id: String) -> bool:
-	if departed or not catalog.has(id): return false
+	if id=="phone" or departed or not catalog.has(id): return false
 	var item: Dictionary = catalog[id]
 	if budget < int(item.price) or (not item.stackable and inventory.has(id)) or inventory.get(id,0)>=8: return false
 	budget -= int(item.price)
@@ -375,7 +446,12 @@ func equip(id: String) -> bool:
 	if not inventory.has(id): return false
 	var slot: String = catalog[id].category
 	if slot not in WEAR_SLOTS: return false
-	if equipped.get(slot,"")==id: equipped.erase(slot)
+	if equipped.get(slot,"")==id:
+		equipped.erase(slot)
+		if state.delirium>.45 and id in ["down","shell","fleece","fake_shell","hiking_poncho","disposable_poncho"]:
+			if not state.undressed:_event("paradoxical_undress")
+			state.undressed=true
+			state.cold_reminder=5.
 	else: equipped[slot]=id
 	return true
 
@@ -386,7 +462,7 @@ func discard(id: String) -> bool:
 	return true
 
 func drop(id: String) -> bool:
-	if not inventory.has(id): return false
+	if id=="phone" or not inventory.has(id): return false
 	inventory[id] = int(inventory[id])-1
 	if inventory[id] <= 0:
 		inventory.erase(id)
@@ -422,16 +498,25 @@ func _sync_illness() -> void:
 	elif float(state.cold_load) >= 55. and prev == 0: state.illness = 1
 
 func _sync_altitude() -> void:
-	var d := float(state.dizzy)
-	state.altitude_stage = 3 if d >= 74. else (2 if d >= 50. else (1 if d >= 28. else 0))
+	if state.altitude_linger<=0.:
+		state.altitude_stage=0
+		return
+	# Oxygen and general dizziness relief cannot clear a lingering episode.
+	var residual:=28.
+	if state.altitude_med_until>state.elapsed:residual*=state.altitude_linger/300.
+	state.dizzy=maxf(residual,state.dizzy)
+	state.altitude_stage=3 if state.dizzy>=74. else (2 if state.dizzy>=50. else 1)
 
 func use(id: String, env: Dictionary = {}) -> bool:
 	if not inventory.has(id) or outcome!="": return false
 	state["last_use_note"] = ""
+	if state.phone_frozen and id in ["power_bank","cheap_power_bank"]:
+		state.last_use_note="低温保护 / 先用暖宝宝, 或在帐篷和棚屋内休整"
+		return false
 	var raw_e: Dictionary = catalog[id].effects
 	var e: Dictionary = raw_e.duplicate()
 	var wx := weather()
-	var air := float(wx.temperature) - (2. if bool(state.night) else 0.)
+	var air := air_temperature(wx)
 	var buffs: Dictionary = state.get("buffs",{})
 	var has_hot := _has_hot_water(env)
 	var via_stove := (not inventory.has("thermos")) and inventory.has("stove_kit") and has_hot
@@ -440,13 +525,16 @@ func use(id: String, env: Dictionary = {}) -> bool:
 			state["last_use_note"] = "滤水器冷却中"
 			return false
 		var lake_source := bool(env.get("lake_source",false))
-		var has_water_src: bool = lake_source or float(wx.rain) > 0.1 or str(wx.id) == "snow" or bool(env.get("shelter",false)) or bool(env.get("can_pitch_tent",false))
+		var spring_source := bool(env.get("spring_source",false))
+		var has_water_src: bool = lake_source or spring_source or float(wx.rain) > 0.1 or str(wx.id) == "snow" or bool(env.get("shelter",false)) or bool(env.get("can_pitch_tent",false))
 		if not has_water_src:
 			state["last_use_note"] = "干脊无水源，请在背风岩/营地或雨雪时使用"
 			return false
-		state.hydration = clampf(float(state.hydration)+28., 0., 100.)
-		state["filter_cd"] = 45.
-		state["last_use_note"] = "已过滤湖水, 补充水分" if lake_source else "已过滤山间水源补充水分"
+		state.hydration = clampf(float(state.hydration)+(34. if spring_source else 28.), 0., 100.)
+		if spring_source:
+			state.stress = maxf(0., float(state.stress) - 6.)
+		state["filter_cd"] = 35. if spring_source else 45.
+		state["last_use_note"] = "在山涧活水处滤满清冽泉水（水分 +34）" if spring_source else ("已过滤湖水, 补充水分" if lake_source else "已过滤山间水源补充水分")
 		_event("use:water_filter")
 		return true
 	if e.has("noodle_hot"):
@@ -541,6 +629,12 @@ func use(id: String, env: Dictionary = {}) -> bool:
 			state["last_use_note"] = "热水冲服999感冒灵，浑身发汗轻松许多"
 		elif id == "fengyoujing":
 			state["last_use_note"] = "太阳穴抹上风油精，凉意上头瞬间清醒"
+		elif id == "huoxiang":
+			if float(buffs.get("shroom_trip", 0.)) > 0. or float(buffs.get("stomach_upset", 0.)) > 0.:
+				buffs["shroom_trip"] = 0.
+				buffs["stomach_upset"] = 0.
+				state["buffs"] = buffs
+				state["last_use_note"] = "灌下藿香正气液，胃肠翻涌与眩晕立刻压住"
 	elif e.has("sprain_spray"):
 		state.spray=300.
 		if int(state.injury) > 0:
@@ -586,8 +680,13 @@ func use(id: String, env: Dictionary = {}) -> bool:
 			state.stress=maxf(0.,float(state.stress)-float(e.stress_relief))
 		if id == "watermelon":
 			state["last_use_note"] = "咔嚓啃完半个山顶冰西瓜，汁水横流爽飞了"
+		if id=="altitude_med":
+			state.altitude_med_until=state.elapsed+float(e.altitude_sec)
+			state.last_use_note="已服用高原安, 停下休整可逐渐缓解高反"
 		_apply_buffs(e)
 		_pack_trash(e)
+		if id=="warmer" and state.phone_frozen:state.last_use_note="正在为手机回温 / 保持暖宝宝贴身"
+		if id=="painkiller":state.last_use_note="止痛生效 / 带伤跑骑仍会损伤身体"
 	elif e.has("emergency_paste"):
 		var has_food := false
 		for k: String in inventory:
@@ -638,7 +737,7 @@ func use(id: String, env: Dictionary = {}) -> bool:
 		var lm_id := str(env.get("photo_landmark_id", ""))
 		var lm_name := str(env.get("photo_landmark_name", ""))
 		if lm_id.is_empty():
-			state["last_use_note"] = "这里不是观景打卡点（林窗/风口/回望台/导向架可拍）"
+			state["last_use_note"] = "请到观景点拍照, 前两章可在地图上找金圈"
 			return false
 		var photos: Dictionary = state.get("photos", {})
 		if photos.has(lm_id):
@@ -686,6 +785,17 @@ func weight() -> float:
 func load_ratio() -> float:
 	return weight()/Hikers.comfort(persona)
 
+func bike_load()->float:
+	var ratio:=load_ratio()
+	return smoothstep(.28,1.15,ratio)+.32*smoothstep(1.15,1.8,ratio)
+
+func bike_strength()->float:
+	return (float(persona[1])-3.)*.5
+
+func bike_grade(incline:float)->float:
+	var strong:=maxf(0.,bike_strength())
+	return smoothstep(.065+.095*strong,.245+.15*strong,incline)
+
 # A small day pack costs roughly the same for everyone. With a full pack or
 # a bike on the shoulder the individual load rating applies in full.
 func travel_load() -> float:
@@ -700,7 +810,10 @@ func terrain(env: Dictionary) -> Array:
 
 func movement_mode(mode: String) -> String:
 	if mode=="idle": return "idle"
-	if state.down or state.injury>=2:return "careful"
+	if state.down or state.injury>=3:return "careful"
+	if state.injury==2:
+		if state.buffs.painkiller<=0. or mode not in ["ride","jog","fast"]:return "careful"
+		if mode=="fast":mode="jog"
 	if mode in ["jog","fast"] and (state.dizzy>=74. or state.illness==2):return "walk"
 	if mode=="jog" and state.stamina<8.:return "walk"
 	if state.stamina<=.05: return "careful"
@@ -709,13 +822,17 @@ func movement_mode(mode: String) -> String:
 
 func speed(mode: String, env: Dictionary = {}) -> float:
 	if state.is_empty() or outcome!="": return 0.
-	if state.down:return 0. if mode=="idle" else (.42 if state.stamina>8. else .24)
-	var run_speed := 4.0 - .32*pole_count
-	var jog_speed:=2.85-.16*pole_count
+	if state.down:
+		if mode=="idle":return 0.
+		var pace_factor:=1.-.42*float(env.get("slope",0.))+.22*float(env.get("downhill",0.))
+		return (.42 if state.stamina>8. else .24)*pace_factor
+	var run_speed := 5.75 - .32*pole_count
+	var jog_speed:=3.30-.16*pole_count
 	var blend:=float(env.get("run_blend",1. if mode=="fast" else 0.))
 	var pace:=lerpf(jog_speed,run_speed,blend)
 	if mode=="jog":pace*=1.+.065*jog_form(blend)
-	var base:float={"idle":0.,"careful":.8,"walk":1.9,"jog":pace,"fast":pace,"push":1.40,"carry":1.23}.get(movement_mode(mode),1.9)
+	if state.injury>=2:pace=minf(pace,2.45)
+	var base:float={"idle":0.,"careful":.8,"walk":1.9,"jog":pace,"fast":pace,"push":1.75,"carry":1.23}.get(movement_mode(mode),1.9)
 	var slope := clampf(float(env.get("slope",0.)),0.,1.)
 	var buffs: Dictionary = state.get("buffs",{})
 	var inj_pen := .0625 if float(buffs.get("painkiller",0.))>0. else .125
@@ -737,56 +854,141 @@ func speed(mode: String, env: Dictionary = {}) -> float:
 		if bool(env.get("crouch",false)):base*=.84
 	return base/(1.+.45*pow(travel_load(),1.5))*(.9+float(persona[3])*.025)*ground_speed*(1.-.35*slope)*status
 
+func freeze_phone()->bool:
+	if touring or state.phone_frozen or state.battery<=0. or state.battery>32. or state.phone_cold_load<85. or state.buffs.warmer>0.:return false
+	state.frozen_battery=state.battery
+	state.phone_frozen=true
+	state.battery=0.
+	state.thaw=0.
+	_event("phone_frozen")
+	return true
+
+func thaw_phone(fraction:float)->void:
+	if not state.phone_frozen:return
+	state.battery=state.frozen_battery*fraction
+	state.frozen_battery=0.
+	state.phone_frozen=false
+	state.phone_cold_load=0.
+	state.thaw=0.
+	state.last_use_note="手机回温开机  /  剩余电量 %d%%"%ceili(state.battery)
+	_event("phone_thawed")
+
+func cold_step(dt:float,air:float,wind:float,screen:bool,warm_rest:bool,seconds:=60.)->void:
+	if touring:return
+	if state.phone_frozen:
+		var pack:bool=state.buffs.warmer>0.
+		var previous:float=state.thaw
+		if pack or warm_rest:
+			state.thaw=minf(1.,previous+dt/(15. if pack else seconds))
+			if previous==0.:state.last_use_note="手机正在回温"
+			if state.thaw>=.99999:thaw_phone(.85 if pack else .80)
+		else:
+			state.thaw=maxf(0.,previous-dt/30.)
+	elif air<0. and not warm_rest and state.buffs.warmer<=0.:
+		var rate:=.69+(.25 if screen else 0.)+clampf(wind*.012,0.,.18)
+		if inventory.has("pack_cover") or inventory.has("lnt_bag"):rate*=.65
+		var previous:float=state.phone_cold_load
+		state.phone_cold_load=minf(100.,state.phone_cold_load+rate*dt)
+		if previous<40. and state.phone_cold_load>=40.:state.last_use_note="手机温度过低 / 耗电加快"
+		if state.battery<=32. and previous<70. and state.phone_cold_load>=70.:state.last_use_note="手机即将冻关机 / 尽快回温"
+		freeze_phone()
+	else:state.phone_cold_load=maxf(0.,state.phone_cold_load-3.*dt)
+	if state.temperature<34.6:state.delirium=minf(1.,state.delirium+dt/12.)
+	elif state.temperature<35.2:state.delirium=maxf(0.,state.delirium-dt/55.)
+	else:
+		if state.delirium_triggered and not state.undressed:
+			state.resisted_delirium=true
+			state.last_use_note="意识逐渐清醒, 你扛过了失温致幻期"
+			_event("resisted_delirium")
+		state.delirium=0.
+		state.delirium_triggered=false
+		state.undressed=false
+		state.heat_prompt=0.
+		state.cold_reminder=0.
+	if state.cold_reminder>0.:
+		state.cold_reminder-=dt
+		if state.cold_reminder<=0.:state.last_use_note="寒风刺骨, 刚才是失温引发的热感错觉. 快检查保暖层!"
+	if state.delirium>.55:
+		state.delirium_triggered=true
+		state.heat_prompt-=dt
+		if state.heat_prompt<=0. and not state.undressed and (equipped.has("outer") or equipped.has("insulation") or equipped.values().has("fleece")):
+			state.last_use_note="怎么这么热... 想脱掉外套透透气...    Tab 查看穿着"
+			state.heat_prompt=18.
+
 func drain_phone(amount:float)->void:
+	if touring:return
 	var before:float=state.battery
 	state.battery=maxf(0.,before-amount)
 	if before>15. and state.battery<=15.:_event("battery_low")
 	if before>0. and state.battery<=0.:_event("battery_depleted")
 
 func next_weather()->String:
+	var at:=_weather_index()
 	if mountain.kind!="" and state.altitude>2800.:
 		if mountain.age<0.:return mountain.kind
-		for i in range(plan.size()-1,-1,-1):
-			if plan[i][0]<=state.elapsed:return plan[i][1]
-	for step in plan:
-		if step[0]>state.elapsed:return step[1]
-	return ""
+		return plan[at][1]
+	return plan[at+1][1] if at+1<plan.size() else ""
 
 func forecast() -> Dictionary:
-	return {"current":weather().id,"first":plan[0][1],"front":plan[1][1],"front_at":plan[1][0],"clears_at":plan[2][0]}
+	var at:=_weather_index()
+	var upcoming:=mini(at+1,plan.size()-1)
+	return {"current":weather().id,"first":plan[at][1],"front":plan[upcoming][1],"front_at":plan[upcoming][0],"clears_at":plan[at+2][0] if at+2<plan.size() else null}
+
+func air_temperature(wx:Dictionary)->float:
+	return float(wx.temperature)-(2. if state.night else 0.)
+
+func _weather_index()->int:
+	var at:=plan.size()-1
+	while at>0 and plan[at][0]>state.elapsed:at-=1
+	return at
 
 func weather() -> Dictionary:
-	var elapsed: float = state.get("elapsed",0.)
-	var at := 0
-	for i: int in range(1,plan.size()):
-		if elapsed>=float(plan[i][0]): at=i
+	var elapsed:float=state.elapsed
+	var at:=_weather_index()
 	var previous: String = plan[maxi(0, at-1)][1]
 	var current: String = plan[at][1]
-	var amount := clampf((elapsed-float(plan[at][0]))/22.,0.,1.) if at>0 else 1.
+	var dynamic:=state.has("weather_seed")
+	var age:=elapsed-float(plan[at][0])
+	var amount:=smoothstep(0.,Regional.BLEND,age) if dynamic else clampf(age/22.,0.,1.)
 	var w := {}
 	for k: String in WX[current]: w[k]=lerpf(float(WX[previous][k]),float(WX[current][k]),amount)
 	if season>=0:
 		w.temperature+=[7.,1.,-7.][season]
 		w.wind*=[.82,1.,1.26][season]
+	if dynamic:Regional.localize(w,state)
 	w["id"]=current
 	w["night"]=state.get("night",false)
 	w["warning"]=""
-	if at+1<plan.size() and elapsed>=float(plan[at+1][0])-22.:
+	if at+1<plan.size() and elapsed>=float(plan[at+1][0])-(Regional.WARNING if dynamic else 22.):
 		w.warning=plan[at+1][1]
 	mountain.apply(w,state.altitude)
+	# The label changes before the last flakes have fallen.
+	w["snowing"]=w.id=="snow" or (previous=="snow" and current!="rain" and amount<1.)
+	w.humidity=maxf(w.humidity,lerpf(.48,.96,w.rain))
+	w.humidity=lerpf(w.humidity,.98,float(w.get("mountain_mist",0.)))
 	return w
+
+func loot_rng(site: String) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%s/%s" % [loot_seed,site])
+	return rng
 
 func search_camp(id: String) -> Dictionary:
 	if camps.has(id): return {}
 	camps[id]=true
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%s/camp/%s" % [seed_value,id])
-	var v := rng.randf()
-	var count := 0 if v<.35 else (1 if v<.85 else 2)
-	var pool := ["water","maidong","bar","biscuit","snickers","zhacai","egg_sausage","instant_noodles","trail_mix","latiao","white_rabbit","seaweed_soup","glucose","cold_med","fengyoujing","bandage_kit","warmer","foot_warmer","electrolyte","painkiller","first_aid"]
+	var rng := loot_rng("camp/"+id)
+	var picks: Array[String] = []
+	if id=="forest_hut":
+		var snacks := ["bar","biscuit","snickers","trail_mix"]
+		picks.append("water")
+		picks.append(snacks[rng.randi_range(0,snacks.size()-1)])
+	else:
+		var v := rng.randf()
+		var count := 0 if v<.35 else (1 if v<.85 else 2)
+		var pool := ["water","maidong","bar","biscuit","snickers","zhacai","egg_sausage","instant_noodles","trail_mix","latiao","white_rabbit","seaweed_soup","glucose","cold_med","fengyoujing","bandage_kit","warmer","foot_warmer","electrolyte","painkiller","first_aid"]
+		for i in count:picks.append(pool[rng.randi_range(0,pool.size()-1)])
 	var found := {}
-	for i: int in range(count):
-		var item: String=pool[rng.randi_range(0,pool.size()-1)]
+	for item in picks:
 		inventory[item]=int(inventory.get(item,0))+1
 		found[item]=int(found.get(item,0))+1
 	_event("camp:"+id)
@@ -803,7 +1005,7 @@ func tick(dt: float, env: Dictionary = {}, action: Dictionary = {}) -> Dictionar
 	if outcome!="": return state
 	if not departed:
 		departed=true
-		initial_load=weight()
+		if initial_load<=0.:initial_load=weight()
 		if inventory.has("cut_toothbrush"):
 			state.stress = maxf(0., float(state.stress) - 4.)
 	state.distance += maxf(0.,float(action.get("distance",0.)))
@@ -813,18 +1015,39 @@ func tick(dt: float, env: Dictionary = {}, action: Dictionary = {}) -> Dictionar
 		_step(.5,env,action)
 	return state
 
+func spend_climb(cost:float)->void:
+	if touring:return
+	climb_spent+=minf(cost,state.stamina)
+	state.stamina=maxf(0.,state.stamina-cost)
+
+func supply_rate()->float:
+	return 1.2 if depleted_time>=5. else (1.1 if low_stamina_time>=5. else 1.)
+
 func _step(dt: float, env: Dictionary, action: Dictionary) -> void:
 	var trail_rate:=.54 if expedition else 1.
 	var min_step := dt/60.*trail_rate
 	state.elapsed += dt
 	state.world_minutes += dt/(4. if expedition else 3.)
 	state.night = float(state.world_minutes)>=1080.
-	mountain.advance(dt,state.altitude)
+	if mountain.season>=0:
+		# Older checkpoints contain a finite plan. Keep its history and continue it.
+		if not state.has("weather_seed"):
+			state.merge({"weather_seed":seed_value,"weather_exposure":.3,"weather_moisture":1.})
+		Regional.advance(plan,state,season,env,dt)
+		mountain.advance(dt,state.altitude,state.weather_exposure,state.weather_moisture)
+	# Touring keeps the world clock, route tracking and weather, without attrition.
+	if touring:
+		var aim:=104. if action.get("displaced",false) else 72.
+		state.hr=move_toward(state.hr,aim,dt*4.)
+		for key in BUFF_KEYS:state.buffs[key]=maxf(0.,state.buffs.get(key,0.)-dt)
+		return
 	var wx := weather()
 	wx.visibility=minf(float(wx.visibility),float(env.get("visibility",INF)))
 	var req_mode := str(action.get("mode","walk"))
 	var displaced: bool = bool(action.get("displaced", req_mode!="idle"))
-	var pushing: bool = bool(action.get("pushing", false))
+	var seated:bool=not displaced and bool(env.get("bike_rest",false))
+	var climbing:bool=bool(env.get("climbing",false)) or climb_spent>0.
+	var pushing:bool=(bool(action.get("pushing",false)) and not seated) or climbing
 	var mode := movement_mode(req_mode) if displaced else "idle"
 	var moving := mode!="idle"
 	var running := mode=="fast"
@@ -850,6 +1073,7 @@ func _step(dt: float, env: Dictionary, action: Dictionary) -> void:
 	var has_foot_warmer := float(buffs.get("foot_warmer",0.))>0.
 	var has_fever_patch := float(buffs.get("fever",0.))>0.
 	var has_plastic_wrap := float(buffs.get("plastic_wrap",0.))>0.
+	var has_upset := float(buffs.get("stomach_upset",0.))>0.
 	state["filter_cd"] = maxf(0., float(state.get("filter_cd",0.)) - dt)
 	var prev_hr: float = float(state.get("hr",72.))
 	var hr_target: float = 72.+42.*exert
@@ -859,7 +1083,7 @@ func _step(dt: float, env: Dictionary, action: Dictionary) -> void:
 	if has_altitude: hr_target -= 12.
 	hr_target = clampf(hr_target, 60., 180.)
 	if season>=0:
-		altitude_load(dt,rest,running or (riding and effort>1.6))
+		altitude_load(dt,rest or seated,running or climbing or (riding and effort>1.6))
 		hr_target=minf(186.,hr_target+state.dizzy*.14+state.injury*3.)
 	var tau := 8. if hr_target>prev_hr else (12. if has_elec else 18.)
 	if season>=0 and hr_target<prev_hr:
@@ -883,6 +1107,7 @@ func _step(dt: float, env: Dictionary, action: Dictionary) -> void:
 		sprint_stam_ps=.04+.86*maxf(0.,effort-1.)+.6*slope
 	elif mode in ["carry","push"]:
 		sprint_stam_ps=(.28 if mode=="carry" else .07)+.25*slope
+	if state.down and moving:sprint_stam_ps+=1.45*slope
 	var insulation := .30 + (.75 if has_warmer else 0.) + (.45 if has_foot_warmer else 0.)
 	var wind_resist := 0.
 	var wind_bonus := 0.25 if has_plastic_wrap else 0.
@@ -913,7 +1138,7 @@ func _step(dt: float, env: Dictionary, action: Dictionary) -> void:
 		wind_bonus+=float(e.get("wind_bonus",0.))
 		var r_val := 0.05 if (id == "fake_shell" and fake_soaked) else float(e.get("rain",0.))
 		rain_resist=maxf(rain_resist, r_val)
-	if inventory.has("folding_umbrella") and not tent and not riding:
+	if inventory.has("folding_umbrella") and not tent and not riding and not seated:
 		if wind >= 7.0:
 			state["umbrella_wind_t"] = float(state.get("umbrella_wind_t", 0.)) + dt
 			if float(state["umbrella_wind_t"]) >= 2.0:
@@ -934,14 +1159,26 @@ func _step(dt: float, env: Dictionary, action: Dictionary) -> void:
 		if inventory.has("stove_kit") and (tent or bool(env.get("shelter",false))):insulation+=.45
 	var satiety_mul := .75 if has_satiety else 1.
 	# Keep the cost of covering a kilometre consistent with the pre-GP03 pace.
-	var distance_cost:float=(4.0/2.3) if running else (1.9/1.5 if mode=="walk" else (1.46 if jog else 1.))
-	state.energy=clampf(state.energy-(((2.+3.*exert)*satiety_mul+sprint_energy_pm)*distance_cost+maxf(0.,36.-float(state.temperature)))*min_step,0.,100.)
-	var water_mul:float=(1.25 if has_caffeine else 1.)*((1.12 if has_fever_patch else 1.34) if state.illness==2 else 1.)
-	state.hydration=clampf(state.hydration-((1.5+2.5*exert)*water_mul+sprint_water_pm)*distance_cost*min_step,0.,100.)
+	var distance_cost:float=(5.75/2.3) if running else (1.9/1.5 if mode=="walk" else (1.69 if jog else 1.))
+	low_stamina_time=low_stamina_time+dt if state.stamina<30. else 0.
+	depleted_time=depleted_time+dt if state.stamina<15. else 0.
+	var food:=(((2.+3.*exert)*satiety_mul+sprint_energy_pm)*distance_cost+maxf(0.,36.-float(state.temperature)))*min_step
+	var water_mul:float=(1.25 if has_caffeine else 1.)*((1.12 if has_fever_patch else 1.34) if state.illness==2 else 1.)*(1.20 if has_upset else 1.)
+	var water:=((1.5+2.5*exert)*water_mul+sprint_water_pm)*distance_cost*min_step
+	# A mantle can happen entirely between ground samples. Charge the actual work once.
+	state.energy=clampf(state.energy-(food+climb_spent*.04*satiety_mul)*supply_rate(),0.,100.)
+	state.hydration=clampf(state.hydration-(water+climb_spent*.03*water_mul)*supply_rate(),0.,100.)
+	climb_spent=0.
 	var gaiter_wet := (.65 if equipped.values().has("gaiters") else 1.)*(.75 if inventory.has("pack_cover") else 1.)
 	var fake_shell_sweat := (0.08 * min_step) if (equipped.get("outer","") == "fake_shell" and fake_soaked and moving) else 0.
-	state.wetness=clampf(state.wetness+(rain*(1.-rain_resist)*.20*gaiter_wet-(1.-rain)*(.11 if rest else .04))*min_step+fake_shell_sweat,0.,1.)
-	var air := float(wx.temperature)-(2. if state.night else 0.)
+	# Exposure follows real seconds, independent of the expedition clock.
+	var airflow:=clampf(float(env.get("bike_speed",0.))/9.,0.,1.2) if riding else 0.
+	var soaking:=rain*(1.-rain_resist)*gaiter_wet*.009*(1.+.88*airflow)
+	var drying:=(.0024 if rest else .00085)*(1.-.84*float(wx.humidity))*(1.+airflow*.45)
+	if tent:drying=maxf(drying,.0012)
+	else:drying*=1.-smoothstep(0.,.08,rain)
+	state.wetness=clampf(state.wetness+(soaking-drying)*dt+fake_shell_sweat,0.,1.)
+	var air := air_temperature(wx)
 	var heat := (.12+.14*effort)*lerpf(.54,1.,smoothstep(0.,40.,float(state.energy)))
 	var wet_loss := .24*float(state.wetness)*(.60 if has_foot_warmer else 1.)
 	var loss := (.14+.025*maxf(0.,10.-air)+.025*wind*(1.-wind_resist)+wet_loss)/(1.+.55*insulation)
@@ -955,6 +1192,7 @@ func _step(dt: float, env: Dictionary, action: Dictionary) -> void:
 	var ill_pen := float(([1.,.90,.82] if has_fever_patch else [1.,.78,.55])[int(state.illness)])
 	recovery*=ill_pen*[1.,1.,.82,.62][state.altitude_stage]
 	var fatigue_delta := (exert*stamina_load*2.5+(1.2 if state.energy<15. else 0.)) if moving else (-2. if rest and (tent or bool(env.get("shelter",false))) else -.25)
+	if has_upset: fatigue_delta += .6
 	var has_sunglasses: bool = str(equipped.get("eyes","")) == "sunglasses"
 	if moving:
 		if inventory.has("knee_brace"): fatigue_delta*=.82
@@ -964,12 +1202,14 @@ func _step(dt: float, env: Dictionary, action: Dictionary) -> void:
 	if jog:stamina_delta*=1.-.24*jog_form(float(env.get("run_blend",0.)))
 	if mode=="walk":stamina_delta*=distance_cost
 	if season>=0:
-		if not moving:stamina_delta*=3.6 if rest else 2.45
+		if not moving:stamina_delta*=3.6 if rest else (4.2 if seated else 2.45)
 		elif mode=="walk" and slope<.28 and state.hr<144. and state.stamina<47.:stamina_delta=45.*recovery/trail_rate
 		if running:fatigue_delta*=2.1
 		elif jog:fatigue_delta*=1.18
 		if rest:fatigue_delta*=3.
 		frost=smoothstep(0.,1.,(36.-float(state.temperature))*.65)
+	if state.wounds.has("chest"):
+		stamina_delta*=.65 if stamina_delta>0. else 1.35
 	if not moving and rest and inventory.has("camp_chair"):
 		stamina_delta*=1.35
 	if (not moving) and pushing:
@@ -1006,7 +1246,13 @@ func _step(dt: float, env: Dictionary, action: Dictionary) -> void:
 	var cold_batt := 0. if has_warmer else maxf(0.,4.-air)*.5
 	var rain_batt := 0. if (inventory.has("lnt_bag") or inventory.has("pack_cover")) else rain*.6
 	drain_phone((.7+(6. if has_nav else 0.)+(7. if bool(action.get("flashlight",false)) else 0.)+cold_batt+rain_batt)*min_step)
-	_recover(dt,moving or pushing,running,rest,tent,float(env.get("downhill",0.)))
+	var stove:=rest and inventory.has("stove_kit") and (tent or bool(env.get("shelter",false)))
+	var hut:=rest and bool(env.get("hut",false))
+	cold_step(dt,air,wind,has_nav,tent or stove or hut,30. if stove else (60. if tent else 90.))
+	var strain_rate:=strain(mode,env,dt)
+	var prior_injury:int=state.injury
+	_recover(dt,moving or pushing,strain_rate,rest,tent,float(env.get("downhill",0.)))
+	if state.injury>prior_injury:state.last_use_note="伤势恶化 / 已无法承重" if state.down else "伤势加重 / 停下护理伤处"
 	var harm := (8. if state.energy<=0. else 0.)+(10. if state.hydration<=0. else 0.)+maxf(0.,35.-float(state.temperature))*10.
 	state.hp=maxf(0.,state.hp-harm*min_step)
 	var target := clampf((37.-float(state.temperature))*22.+float(state.fatigue)*.30+float(state.injury)*9.+(10. if wx.visibility<21. else 0.),0.,100.)
@@ -1019,19 +1265,117 @@ func _step(dt: float, env: Dictionary, action: Dictionary) -> void:
 		state["biscuit_regret_shown"] = true
 		_event("biscuit_regret")
 		state["last_use_note"] = "肚子空了，你想起刚才嫌重扔掉的压缩干粮"
+	if state.injury>0 and buffs.painkiller>12. and buffs.painkiller-dt<=12.:
+		state.last_use_note="止痛效果正在消退 / 请及时减速"
 	for k: String in BUFF_KEYS:
 		buffs[k]=maxf(0.,float(buffs.get(k,0.))-dt)
 	state["buffs"]=buffs
 	if state.hp<=0.: finish("failed")
 
-func finish(result: String) -> Dictionary:
+func finish(result: String, extra: Dictionary = {}) -> Dictionary:
 	if outcome=="": outcome=result
 	var lnt_count := int(state.get("lnt_count",0))
-	var lnt_bonus := clampf(float(lnt_count)*1.5,0.,5.)
 	var pseudo_ul: bool = inventory.has("cut_toothbrush") and (initial_load > 14.0 or inventory.has("bike") or inventory.has("camp_chair") or inventory.has("watermelon"))
 	var photo_count: int = (state.get("photos", {}) as Dictionary).size()
-	var score := clampf(float(state.hp)*.4+(25. if outcome=="success" else (18. if outcome=="evacuated" else 0.))+15.*clampf((1320.-float(state.elapsed)*(.44 if expedition else 1.))/420.,0.,1.)+clampf(float(camps.size())*5.,0.,10.)+(float(state.energy)+float(state.hydration))*.05+lnt_bonus,0.,100.)
-	return {"outcome":outcome,"score":score,"elapsed":state.elapsed,"distance":state.distance,"hp":state.hp,"temperature":state.temperature,"lowest_temperature":lowest_temp,"initial_weight":initial_load,"weight":weight(),"camps":camps.size(),"lnt_count":lnt_count,"pseudo_ul":pseudo_ul,"photo_count":photo_count,"events":log_events.duplicate(true)}
+	var ev_set := {}
+	var slide_injuries := 0
+	var disc_count := 0
+	for item in log_events:
+		if not (item is Dictionary): continue
+		var ev_id := str(item.get("id",""))
+		ev_set[ev_id] = true
+		if ev_id == "slide:injury": slide_injuries += 1
+		if ev_id == "signal_lock" or ev_id.begins_with("note:") or ev_id.begins_with("cairn:") or ev_id.begins_with("relic_tent:") or ev_id.begins_with("lookback:") or ev_id.begins_with("photo:"):
+			disc_count += 1
+	var default_total := 2420. if expedition else 920.
+	var route_ratio := clampf(float(extra.get("route_ratio", 1.0 if outcome == "success" else clampf(float(state.distance) / default_total, 0., 1.))), 0., 1.)
+	var progress_pts := 0.0
+	if outcome == "success": progress_pts = 30.0
+	elif outcome == "evacuated": progress_pts = clampf(16.0 + route_ratio * 12.0, 16.0, 28.0)
+	elif outcome == "rescued": progress_pts = clampf(8.0 + route_ratio * 16.0, 8.0, 24.0)
+	else: progress_pts = clampf(route_ratio * 22.0, 0.0, 22.0)
+	var hp_pts := clampf(float(state.hp) / 100.0, 0., 1.) * 12.0
+	var temp_pts := 9.0 if lowest_temp >= 36.0 else clampf((lowest_temp - 33.5) / 2.5, 0., 1.) * 9.0
+	var health_pts := clampf(4.0 - (1.5 if int(state.illness) >= 1 else 0.) - (1.5 if int(state.illness) >= 2 else 0.) - (1.0 if int(state.altitude_stage) >= 2 else 0.), 0., 4.0)
+	var cond_pts := hp_pts + temp_pts + health_pts
+	var dist_scale := smoothstep(0., 200., float(state.distance)) if outcome == "failed" else 1.0
+	var stab_pts := clampf(13.0 * dist_scale - float(falls) * 2.5 - float(slide_injuries) * 2.5 - (4.0 if fatal_reason != "" else 0.0) + minf(float(saves) * 0.6, 3.0), 0.0, 15.0)
+	var reserve_pts := (float(state.energy) + float(state.hydration)) / 200.0 * 6.0 + clampf(float(state.battery) / 100.0, 0., 1.) * 2.0
+	var pace_pts := 7.0 * clampf((1320. - float(state.elapsed) * (.44 if expedition else 1.)) / 540., 0.2, 1.0) if outcome in ["success","evacuated"] else (2.0 if outcome == "rescued" else 0.0)
+	var supply_pts := clampf(reserve_pts + pace_pts, 0.0, 15.0)
+	var explore_pts := clampf(minf(float(camps.size()) * 3.0, 6.0) + minf(float(disc_count) * 2.0, 6.0) + minf(float(lnt_count) * 1.5, 3.0), 0.0, 15.0)
+	var modifiers: Array = []
+	var add_mod := func(label: String, delta: int) -> void:
+		modifiers.append({"label": label, "delta": delta})
+	if season == 2 and outcome == "success": add_mod.call("冬季困难通关", 8)
+	elif season == 2 and (outcome in ["evacuated","rescued"] or route_ratio >= 0.5): add_mod.call("冬季困难挑战", 4)
+	elif season == 1 and outcome == "success": add_mod.call("秋季普通通关", 3)
+	if bool(state.get("resisted_delirium", false)): add_mod.call("识破反常脱衣", 6)
+	if ev_set.has("use:toothpaste"): add_mod.call("绝境牙膏续命", 5)
+	if inventory.has("bike") and outcome == "success" and not touring: add_mod.call("猛蛇扛车登顶", 6)
+	if ev_set.has("rescue_whistle") or ev_set.has("signal_lock"): add_mod.call("专业求生信号", 4)
+	if lnt_count >= 3: add_mod.call("无痕山林模范", 3)
+	if photo_count >= 3: add_mod.call("山系出片大师", 3)
+	if ev_set.has("paradoxical_undress"): add_mod.call("失温误脱保暖层", -8)
+	if ev_set.has("fake_shell_soaked"): add_mod.call("99元伪鸟透水", -3)
+	if ev_set.has("wild_track_trap"): add_mod.call("误信网友野路", -3)
+	if ev_set.has("poncho_torn"): add_mod.call("大风撕烂薄雨衣", -2)
+	if ev_set.has("umbrella_flipped"): add_mod.call("山风吹翻折叠伞", -2)
+	if ev_set.has("watermelon_smashed"): add_mod.call("摔碎山顶冰西瓜", -2)
+	if ev_set.has("tomato_crushed"): add_mod.call("压烂盒装圣女果", -2)
+	if ev_set.has("takin_ate_biscuit"): add_mod.call("干粮被羚牛炫了", -2)
+	if ev_set.has("biscuit_regret"): add_mod.call("扔干粮饿到后悔", -2)
+	if pseudo_ul: add_mod.call("伪轻量化(锯牙刷超重)", -2)
+	var base_score := progress_pts + cond_pts + stab_pts + supply_pts + explore_pts
+	var mod_sum := 0
+	for modifier: Dictionary in modifiers:
+		mod_sum += int(modifier.delta)
+	var score := clampf(base_score + float(mod_sum), 0.0, 100.0)
+	if outcome == "failed": score = minf(score, 52.0)
+	var score_detail := {
+		"progress": snappedf(progress_pts, 0.1),
+		"condition": snappedf(cond_pts, 0.1),
+		"stability": snappedf(stab_pts, 0.1),
+		"supply": snappedf(supply_pts, 0.1),
+		"explore": snappedf(explore_pts, 0.1),
+		"base": snappedf(base_score, 0.1),
+		"modifiers": modifiers
+	}
+	return {
+		"outcome": outcome,
+		"score": score,
+		"score_detail": score_detail,
+		"elapsed": state.elapsed,
+		"distance": state.distance,
+		"ascent": float(state.get("ascent", 0.)),
+		"hp": state.hp,
+		"energy": float(state.energy),
+		"hydration": float(state.hydration),
+		"battery": float(state.battery),
+		"temperature": state.temperature,
+		"lowest_temperature": lowest_temp,
+		"initial_weight": initial_load,
+		"weight": weight(),
+		"falls": falls,
+		"saves": saves,
+		"camps": camps.size(),
+		"lnt_count": lnt_count,
+		"pseudo_ul": pseudo_ul,
+		"photo_count": photo_count,
+		"resisted_delirium": bool(state.get("resisted_delirium", false)),
+		"season": int(extra.get("season", season)),
+		"character": str(extra.get("character", "balanced")),
+		"chapter": int(extra.get("chapter", 1)),
+		"chapter_name": str(extra.get("chapter_name", "")),
+		"route_ratio": route_ratio,
+		"fatal_reason": fatal_reason,
+		"touring": touring,
+		"has_bike": inventory.has("bike"),
+		"had_cut_toothbrush": inventory.has("cut_toothbrush"),
+		"had_camp_chair": inventory.has("camp_chair"),
+		"had_wild_track": inventory.has("wild_track"),
+		"events": log_events.duplicate(true)
+	}
 
 func capability(name: String) -> bool:
 	match name:

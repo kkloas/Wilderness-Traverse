@@ -70,6 +70,7 @@ func jointed(id:int)->ArrayMesh:
 	return st.commit()
 
 func scatter(id:int,at:Vector3,dim:Vector3,angle:float,tint:Color,lean:float=0.,solid:bool=false)->void:
+	if Vector2(at.x,at.z).distance_squared_to(stage.EXIT)<22.*22.:return
 	var pose:=Basis(Vector3.UP,angle)*Basis(Vector3.FORWARD,lean)
 	var tr:=Transform3D(pose.scaled_local(dim),at)
 	if not inst.has(id):inst[id]=[];colors[id]=[]
@@ -113,12 +114,9 @@ func outcrop(p:Vector2,dim:Vector3,angle:float,pale:float,lean:float,solid:bool=
 func landmarks()->void:
 	var base:=Vector2(490,-510)
 	var ahead:=Vector2(1,-2).normalized(); var side:=Vector2(2,1).normalized()
-	for t:Array in [[-2.75,-.65,2.6,3.01,1.9],[2.85,.4,3.1,2.45,2.1]]:
-		var q:Vector2=base+side*t[0]+ahead*t[1]
-		var d:=signf(t[0])
-		var ang:=-side.angle()
-		outcrop(q+side*d*t[2]*.208,Vector3(t[2]*.61,t[3],t[4]),ang,.70 if d<0. else 1.23,.09*d)
-		outcrop(q-side*d*t[2]*.27,Vector3(t[2]*.405,t[3]*.80,t[4]*.87),ang,.87 if d<0. else 1.33,-.08*d)
+	preload("res://ch03/env/Scree.gd").new().build_pass(stage,weather)
+	# Keep the seeded stone skirts independent of the shared outcrops.
+	for i in 12:rng.randi()
 
 	# Scree skirts under the split, then sparse avalanche fragments dragged along the gully.
 	for j in range(1750):
@@ -140,7 +138,7 @@ func landmarks()->void:
 		scatter(j%7,stage.at(p,s*.21),Vector3(1.35,.68,.94)*s,-.32+rng.randf_range(-.6,.6),Color(.93,.92,.84),rng.randf_range(-.44,.44),s>1.14)
 	for i in 26:
 		var p:Vector2=base+side*rng.randf_range(-16.,16.)+ahead*rng.randf_range(-12.,41.)
-		if absf((p-base).dot(side))<3.4:continue
+		if absf((p-base).dot(side))<3.4 or absf((p-base).dot(ahead))<4.:continue
 		outcrop(p,Vector3(1.8,.92,1.39)*rng.randf_range(.39,1.2),-.32,.88,.15)
 	flush()
 

@@ -1,13 +1,25 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 uniform sampler2D grain : repeat_enable, filter_linear_mipmap;
+uniform float season_tint=0.;
+uniform bool bank_roots=false;
 varying vec3 wp;
 varying vec3 wn;
 void vertex() {
+    // Tag 5 is the packed tuft and litter layer between the grass batches.
+    if(season_tint>0. && abs(UV2.x-5.)<.5)VERTEX.y*=.56;
+    // Retract the flared foot into steep banks. Preserve the upper trunk.
+    if(bank_roots && INSTANCE_CUSTOM.z>.5 && VERTEX.y<1.){
+        float steep=smoothstep(.28,.88,INSTANCE_CUSTOM.x);
+        float root=steep*(1.-smoothstep(.23,1.,VERTEX.y));
+        VERTEX.xz*=1.-.81*root*smoothstep(.23,.68,length(VERTEX.xz));
+        VERTEX.y-=.44*root;
+    }
     wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;
     mat3 a=mat3(MODEL_MATRIX);
     wn=normalize(a*(NORMAL/max(vec3(.00000001),vec3(dot(a[0],a[0]),dot(a[1],a[1]),dot(a[2],a[2])))));
 }
+#include "res://mobile/Display.gdshaderinc"
 void fragment() {
     vec3 n=normalize(wn);
     if(dot(n,CAMERA_POSITION_WORLD-wp)<0.)n=-n;
@@ -53,7 +65,27 @@ void fragment() {
         float moss=smoothstep(.58,.73,broad.g*.66+fleck.g*.34+n.y*.09);
         base=mix(base,vec3(.104,.126,.056)*(.47+fleck.b),moss*.91);
     }
+    if(tag==2){
+        // Fissures are coherent across adjoining faces of the same slab.
+        float strata=wp.y*1.75+wp.x*.36-wp.z*.51+.53*broad.g+.14*fleck.b;
+        float crack=1.-smoothstep(.01,.058,abs(fract(strata)-.5));
+        float resolve=1.-smoothstep(.045,.22,fwidth(strata));
+        base*=mix(vec3(.69,.75,.78),vec3(1.09,1.03,.91),smoothstep(.28,.73,broad.r));
+        base*=1.-.48*crack*resolve*(1.-abs(n.y));
+        base*=.66+.39*smoothstep(.15,.91,UV2.y);
+    }
+    if(season_tint>0. && (tag<=2||tag==4||tag==5)){
+        float cap=smoothstep(.46,.91,normalize(wn).y+.29*(broad.g-.5)+.14*(fleck.r-.5));
+        float mossy=smoothstep(-.02,.04,base.g-base.r);
+        base=mix(base,vec3(1.04,.94,.82)*dot(base,vec3(.29,.58,.13)),tag==5?.93:mossy*.82);
+        base=mix(base,vec3(.54,.61,.67)*(.86+.24*fleck.g),cap*(tag==2?.78:.47));
+    }
     ALBEDO=base*UV2.y;
+    if(handheld_output && OUTPUT_IS_SRGB){
+        vec3 lit=base*(.09+.91*UV2.y)*(tag==2?.76:1.);
+        ALBEDO=display_rgb(lit);
+        EMISSION=display_rgb(lit*(tag==5?.072:.037));
+    }
     NORMAL=normalize(mat3(VIEW_MATRIX)*n);
     ROUGHNESS=rough;
     SPECULAR=.24;

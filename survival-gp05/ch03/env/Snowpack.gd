@@ -13,7 +13,7 @@ var burial:=0.
 var cursor:=0
 var count:=0
 
-func setup(world:Variant,core:Variant)->void:
+func setup(world:Variant,core:Variant,previous:Dictionary={})->void:
 	ridge=world
 	field=Image.create_empty(ceili(world.nx/CELL),ceili(world.nz/CELL),false,Image.FORMAT_R8)
 	field.fill(Color(.64,0,0))
@@ -27,17 +27,23 @@ func setup(world:Variant,core:Variant)->void:
 		for i in range(251,392,4):_stamp(world.main(i),.22,24.)
 		for i in range(12,196,4):_stamp(world.lee[i],1.,21.)
 	var tex:=ImageTexture.create_from_image(field)
-	for mat:ShaderMaterial in [world.skyline.terrain,world.skyline.grass,ridge.skyline.rock]:
+	for mat:ShaderMaterial in [world.skyline.terrain,world.skyline.grass,ridge.skyline.rock,world.skyline.preview_terrain,world.skyline.underfoot]:
+		if not mat:continue
 		mat.set_shader_parameter("drift_field",tex)
 		mat.set_shader_parameter("drift_origin",world.offset)
 		mat.set_shader_parameter("drift_extent",Vector2(field.get_size())*CELL)
 	# A full traverse may reach the pass well after an earlier storm.
-	depth=.14 if core.season==2 else 0.
+	# On a return from the forest keep earlier local storms. Only integrate
+	# the part of the regional weather plan elapsed away from the ridge.
+	depth=previous.get("depth",.14 if core.season==2 else 0.)
+	var since:=float(previous.get("elapsed",0.))
 	var elapsed:=float(core.state.elapsed)
 	for i in core.plan.size():
 		var start:=float(core.plan[i][0])
 		if start>=elapsed:break
 		var end:=minf(elapsed,float(core.plan[i+1][0])) if i+1<core.plan.size() else elapsed
+		if end<=since:continue
+		start=maxf(start,since)
 		var wx:Dictionary=core.WX[core.plan[i][1]].duplicate()
 		wx["id"]=core.plan[i][1]
 		wx.wind*=[.82,1.,1.26][clampi(core.season,0,2)]
@@ -57,7 +63,7 @@ func _stamp(p:Vector2,value:float,radius:float)->void:
 			field.set_pixel(x,z,Color(maxf(k,old) if value>.64 else minf(k,old),0.,0.))
 
 func _accumulate(wx:Dictionary,dt:float)->void:
-	var fresh:=float(wx.rain)*dt/60. if wx.id=="snow" else 0.
+	var fresh:=float(wx.rain)*dt/60. if wx.get("snowing",wx.id=="snow") else 0.
 	var thaw:=maxf(0.,float(wx.temperature))*.00062
 	var scour:=maxf(0.,float(wx.wind)-4.)*.00018
 	depth=clampf(depth+fresh-dt*(thaw+scour+.00028),0.,1.)
@@ -86,7 +92,11 @@ func tick(wx:Dictionary,dt:float)->void:
 		count=0
 
 func _sync()->void:
-	for mat:ShaderMaterial in [ridge.skyline.terrain,ridge.skyline.grass,ridge.skyline.rock]:
+	var sky:Variant=ridge.skyline
+	for mat:ShaderMaterial in [sky.terrain,sky.grass,sky.rock,sky.range_mat,sky.masonry,sky.preview_terrain,sky.underfoot]:
+		if not mat:continue
+		mat.set_shader_parameter("snow_depth",depth)
+	for mat:ShaderMaterial in sky.fir_tints:
 		mat.set_shader_parameter("snow_depth",depth)
 
 func cover(p:Vector2)->float:

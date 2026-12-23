@@ -1,4 +1,4 @@
-"""Bake the linked 04/05 terrain with Python 3 and NumPy. X east, Z south, 1 m grid."""
+"""Bake the linked 04/05 terrain with Python 3, NumPy and .work/dem.npy (Copernicus N33 E107). X east, Z south, 1 m grid."""
 import json
 from pathlib import Path
 import numpy as np
@@ -20,7 +20,7 @@ NODES = {
 # Centreline bends and intermediate pass heights. Scale lateral deflections only.
 LEGS = [
     ("start", "saddle", "common", 120, [(24, -2, 3676), (62, -28, 3625), (86, -15, 3611)]),
-    ("saddle", "teeth", "high", 280, [(155, -57, 3620), (214, -58, 3595), (277, -115, 3643), (315, -96, 3625)]),
+    ("saddle", "teeth", "high", 280, [(154, -57, 3658), (212, -67, 3536), (270, -114, 3681), (315, -96, 3625)]),
     ("teeth", "upper", "high", 330, [(392, -116, 3596), (447, -72, 3640), (496, -97, 3565), (551, -136, 3632), (602, -127, 3568)]),
     ("saddle", "scree", "low", 350, [(140, 38, 3545), (200, 26, 3515), (223, 81, 3450), (277, 116, 3410), (318, 74, 3460)]),
     ("scree", "lower", "low", 430, [(409, 133, 3370), (453, 81, 3430), (495, 142, 3375), (552, 65, 3420), (593, 105, 3390)]),
@@ -72,6 +72,176 @@ def noise(x,z,scale,seed):
     i,j = np.floor(x/scale).astype(int),np.floor(z/scale).astype(int)
     u,v = smooth(0,1,x/scale-i),smooth(0,1,z/scale-j)
     return ((1-u)*samples[j,i]+u*samples[j,i+1])*(1-v) + ((1-u)*samples[j+1,i]+u*samples[j+1,i+1])*v
+
+
+def terrain_sampler():
+    # Copernicus GLO-30, N33 E107. Read the verified float cache of Qinling.tif.
+    dem = np.load(ROOT.parent / ".work/dem.npy", mmap_mode="r")
+    if dem.shape != (3600, 3600):
+        raise ValueError("Expected 1 arcsecond N33 E107 surface")
+
+    def survey(column, row):
+        i, j = np.floor(column).astype(int), np.floor(row).astype(int)
+        if i.min()<0 or j.min()<0 or i.max()>=3599 or j.max()>=3599:
+            raise ValueError("Survey extends beyond the N33 E107 tile")
+        u, v = column-i, row-j
+        return ((1.-u)*dem[j,i]+u*dem[j,i+1])*(1.-v) + ((1.-u)*dem[j+1,i]+u*dem[j+1,i+1])*v
+
+    return survey
+
+
+def pass_relief(survey, x, z, dist, grade, height, granite, grain, ribs):
+    # Ground control at the west shoulder, saddle and east shoulder. The
+    # crest is free to pass either side of the trail between control points.
+    axis = np.interp(x, [85,142,181,211,248,270,328,360], [-29,-51,-69,-71,-110,-114,-98,-108])
+    away = z-axis
+    column = 2223.+.414*(x-211.)-.115*away
+    row = 308.+away*.281 + .75*smooth(238.,276.,x)
+    hill = 261.8+(survey(column,row)-3300.)/7.9
+    # Open up the foot of the south face above the lower path. On the north
+    # side the second watershed is seen across the intervening stream bed.
+    apron = smooth(6.,53.,away)
+    hill += apron*.56*np.maximum(0.,260.-hill)
+    divide = z+199.+.21*(x-250.)+4.6*ribs
+    wall = 274.+(survey(2221.+.43*(x-260.)-.08*divide,307.+.273*divide)-3300.)/5.7
+    wall -= .24*np.maximum(0.,189.-x)+.19*np.maximum(0.,x-295.)
+    northern = smooth(25.,83.,-away)*smooth(-123.,-168.,z)
+    hill += (wall-hill)*northern
+    # Projecting bedrock by the upper switch breaks the lip. The tread skirts
+    # the backs of these outcrops, then crosses the divide above the hollow.
+    nose = smooth(210.,242.,x)*(1.-smooth(259.,273.,x))
+    hill += nose*(1.-smooth(1.,19.,abs(away+3.+2.1*ribs)))*(6.8+1.9*ribs)
+
+    # Residual relief below the DEM spacing. Fractures cut obliquely through
+    # the granite, exposing short outcrops separated by strips of finer debris.
+    dz, dx = np.gradient(hill)
+    slope = np.hypot(dx,dz)
+    concave = np.gradient(dx, axis=1)+np.gradient(dz, axis=0)
+    fracture = x+.44*z+2.7*ribs+.28*grain
+    cross = z-.22*x
+    bed = noise(fracture-167.,cross*.48,5.7,411)
+    fault = noise(fracture-167.,cross*.24,14.,217)
+    cleft = 1.-smooth(.012,.24,abs(fault+.18*bed))
+    crag = smooth(.26,.91,slope+.19*bed-.26*concave)
+    hill += (.53+.96*crag)*(.21*grain+.48*bed+.74*abs(bed)-1.39*cleft)
+    hill += crag*(smooth(-.16,.03,bed+.12*grain)-.5)*1.45
+    # Weak joints release narrow slabs. Only the headwalls carry long cuts.
+    seam = abs(noise(fracture-126.,.27*cross,6.4,109)+.21*bed)
+    rib = 1.-smooth(.03,.37,seam)
+    hill += (northern+.65*nose)*(1.01*grain+2.24*fault+1.84*bed-3.35*rib)
+    # Knock off single-cell spikes where a small joint crosses the steep
+    # face, while retaining larger bedding steps and the surveyed crest.
+    neighbours = (hill[1:-1,:-2]+hill[1:-1,2:]+hill[:-2,1:-1]+hill[2:,1:-1])*.25
+    excess = neighbours-hill[1:-1,1:-1]
+    hill[1:-1,1:-1] += .72*excess*smooth(.46,2.,abs(excess))
+    # Blend to the existing survey outside this basin, respecting the spur
+    # and both junctions. Limit the cut to a footpath and its broken verge.
+    area = smooth(98.,155.,x)*(1.-smooth(298.,342.,x))
+    area *= smooth(-295.,-216.,z)*(1.-smooth(-48.,15.,z))
+    area *= smooth(15.,42.,np.hypot(x-110.,z+16.))
+    area *= smooth(14.,29.,np.hypot(x-352.,z+110.))
+    # The neighbouring stone river samples rock coverage before advancing
+    # its original random sequence. Preserve its whole western margin.
+    area *= 1.-smooth(275.,304.,x)*smooth(-98.,-64.,z)
+    delta = hill-grade
+    bank = np.maximum(0.,dist-1.24)*(.57+.47*crag+.14*bed)
+    cut = grade+np.clip(delta,-bank,bank)
+    hill += (cut-hill)*(1.-smooth(5.,16.,dist))
+    height += area*smooth(1.25,2.95,dist)*(hill-height)
+    # A continuous weathered surface at the head, narrow debris tongues in
+    # the hollows, islands of turf on the more stable shoulders.
+    rubble = smooth(.12,.66,.35*crag+.43*cleft+.42*concave+.16*grain+.26*bed+.29*ribs)
+    stone = np.clip(.17+.64*crag+.61*rubble+.11*bed,0.,1.)
+    granite += area*(stone-granite)
+
+
+def eastern_slopes(survey, x, z, dist, height, granite, r, lake_y, ribs, scree):
+    # The broad shoulder east of the teeth drains into several side gullies.
+    # Register three changes of bearing, not the individual zigzags of the trail.
+    col = 2411.+.182*(x-446.)+.036*(z+104.)
+    knots = [2380,2409,2427,2445,2457,2469,2484,2505]
+    row = np.interp(col,knots,[292,296,298,282,270,236,234,243])
+    across = z+np.interp(x,[346,451,527,611,702,828],[111,91,114,129,97,118])
+    sample = survey(col,row+.203*across)
+    # Retain the relative height of neighbouring spurs and the long descent
+    # from the granite divide to the sheltered lower traverse.
+    datum = np.interp(col,knots,[3210,3505,3488,3402,3315,3263,3220,3228])
+    ridge = 270.+(sample-datum)*.158
+    ridge -= 10.*smooth(25.,205.,across)
+    ridge += 7.*smooth(80.,165.,-across)
+
+    # Rotate a continuous bowl below the real Taibai crest. Map the deep
+    # recess onto the east wall, leaving a low outlet towards the stone sill.
+    u,v = x-916.,z-23.
+    bowl = survey(2740.-.172*v+.034*u,144.+.149*u+.026*v)
+    cirque = lake_y+(bowl-3418.)*.157
+    outlet = smooth(33.,117.,v)*(1.-smooth(31.,135.,abs(u)))
+    cirque -= 33.*outlet
+    cirque += smooth(118.,255.,u)*(265.-.056*v-cirque)*.52
+    cirque = np.maximum(cirque,lake_y+1.95+smooth(1.15,1.92,r)*6.-smooth(1.9,3.2,r)*58.)
+    basin = smooth(711.,850.,x)
+    target = ridge + basin*(cirque-ridge)
+
+    # Fluted rock faces terminate in talus. Only the short-wavelength
+    # fractures are synthetic. Their scale and exposure follow the source slope.
+    dz, dx = np.gradient(target)
+    steep = np.hypot(dx,dz)
+    hollow = np.gradient(dx,axis=1)+np.gradient(dz,axis=0)
+    strike = x-790.+.43*z+2.38*ribs+.72*scree
+    cut = noise(strike,.39*z,12.8,4523)
+    chip = noise(.6*strike,.52*z,2.5,3191)
+    joint = 1.-smooth(.015,.28,abs(cut+.14*chip))
+    ledge = smooth(.19,.73,steep-.15*hollow+.13*scree)
+    target += (1.01+1.62*ledge)*(.62*chip+.64*scree-1.45*joint)
+    target += ledge*(1.38*abs(cut)+.62*chip-1.64*smooth(.17,.34,cut))
+
+    # Register the playable survey without carrying the flat road out to
+    # the crest. Leave the approach to the false spur and the slab RNG intact.
+    mask = smooth(384.,465.,x)*(1.-smooth(1177.,1258.,x))
+    mask *= smooth(-307.,-204.,z)*(1.-smooth(202.,315.,z))
+    mask *= smooth(12.,38.,np.hypot(x-377.,z+169.))
+    mask *= smooth(105.,151.,np.hypot(x-1258.,z+100.))
+    mask *= smooth(89.,128.,np.hypot(x-1085.,z-228.))
+    mask *= smooth(0.,31.,np.maximum(abs(x-912.)-78.,abs(z+128.)-68.))
+    # Shoreline cells, the drinking point and the upper viewing cone retain
+    # the original survey. The low trail must stay behind the sill.
+    # The last nonzero bank byte falls at r = 1 + 126.5 / 1228.
+    mask *= smooth(1.13,1.48,r)
+    window = smooth(785.,819.,x)*(1.-smooth(913.,978.,x))
+    window *= smooth(-136.,-112.,z)*(1.-smooth(-36.,8.,z))
+    mask *= 1.-window
+    mask *= 1.-smooth(613.,677.,x)*(1.-smooth(807.,858.,x))*smooth(14.,55.,z)*(1.-smooth(93.,127.,z))
+    mask *= smooth(2.6,7.9,dist)
+    allowance = np.minimum(48.,.84*np.maximum(0.,dist-2.3))
+    delta = allowance*np.tanh((target-height)/np.maximum(.01,allowance))
+    height += mask*delta
+    stone = np.clip(.16+.69*ledge+.42*joint+.27*hollow+.23*scree+.15*chip,0.,1.)
+    # The existing slab spawner consumes the exact rock coverage at the
+    # western edge of the dense field before drawing its next random number.
+    granite += mask*smooth(421.,450.,x)*(stone-granite)
+
+
+def cirque_spurs(x, z, dist, height, granite, r, lake_y, ribs, chips):
+    # Off-route northern headwall. Inherit the broad DEM slope, carry the
+    # exposed ribs down to the water, and leave the western lip open.
+    u, v = x-916., z-23.
+    north = -v+.17*u
+    mask = smooth(33.,65.,north)*(1.-smooth(87.,134.,north))
+    mask *= smooth(-83.,-36.,u)*(1.-smooth(60.,98.,u))
+    mask *= smooth(1.13,1.53,r)*smooth(9.,32.,dist)
+    # A long shoulder, a broken prow and a lower saddle. Fractures splay
+    # out at the foot, leaving narrow grass benches between the runs.
+    run = u+.38*v+2.6*ribs+.73*chips
+    ledge = north-79.+.34*run+3.8*ribs+1.1*chips
+    peak = np.interp(run,[-97,-62,-42,-18,-8,9,31,66], [6,16,33,23,29,19,27,9])
+    groove = np.minimum(abs(run+28.), abs(run-2.-.13*ledge))
+    flank = 1.-smooth(1.,6.+.07*np.maximum(0.,-ledge),groove)
+    cut = 1.-smooth(.35,2.7,abs(run+49.+.12*ledge))
+    tooth = .9*chips+1.6*ribs-2.7*cut-6.1*flank
+    shelf = peak-.27*abs(ledge)+tooth+3.*smooth(-8.,-4.,ledge)
+    delta = np.maximum(0.,lake_y+shelf-height)
+    height += mask*delta
+    granite += mask*(np.clip(.72+.22*chips+.14*ribs-.45*flank,.08,.99)-granite)
 
 
 def bake():
@@ -291,6 +461,83 @@ def bake():
     eroded = 1.31*teeth + .67*rock - 2.7*joint + .74*scree
     height[:] = prior + relief*13.*np.tanh((height-prior+exposure*eroded)/13.)
 
+    # At riding height west of the upper pass, a lone dome hid the plateau.
+    # Continue its cap as a slanting bed with a broken lip above the cirque.
+    u, v = x-744., z+69.
+    shoulder = (1.-smooth(.40,1.,np.hypot(u/52.,v/49.)))*smooth(18.,28.,dist)
+    seam = u-.37*v+1.6*ribs+.53*scree
+    bench = 276.-.083*abs(v+4.)-.15*abs(seam)+.36*gullies+.44*rock
+    bench -= 3.7*smooth(6.,11.,-seam)+2.5*smooth(16.,19.,-seam)
+    height += shoulder*(bench-height)
+
+    granite_blade = np.zeros_like(height)
+    # Long, asymmetric rock walls behind the traverse and the lake. The lip
+    # is broken along strike and the chutes flare on the way down. Keep the
+    # shore, survey stations, cairns and the shared descent approach intact.
+    wall_mask = relief*smooth(105.,135.,np.hypot(x-1258.,z+100.))
+    wall_mask *= smooth(89.,125.,np.hypot(x-1085.,z-228.))
+    def headwall(along, across, sections):
+        steps, axes, tops = zip(*sections)
+        depth = across-np.interp(along,steps,axes)+3.7*ribs+1.55*scree
+        end = np.maximum(steps[0]-along,along-steps[-1])
+        weight = wall_mask*(1.-smooth(23.,88.,np.maximum(abs(depth),end*1.3)))
+        run = along+.39*depth+2.8*joints+1.3*scree
+        joint = abs(noise(run,depth*.18,14.,6431))
+        channel = 1.-smooth(.03,.26+.003*abs(depth),joint)
+        peak = np.interp(along,steps,tops)+.82*gullies+1.4*rock
+        peak -= .43*abs(depth)+.39*np.maximum(depth,0.)+6.*smooth(2.,8.,depth)
+        peak -= channel*(2.+.23*abs(depth))+3.4*smooth(10.,15.,depth+3.1*rock)
+        lift = np.maximum(0.,peak-height)
+        height[:] += weight*lift
+        np.maximum(granite_blade,weight*smooth(1.,9.,lift)*(.84+.16*channel),out=granite_blade)
+
+    headwall(x,z,[(965,-144,265),(1024,-155,306),(1041,-151,300),(1057,-132,286),
+                  (1083,-122,307),(1118,-112,293),(1161,-138,254)])
+    headwall(z,-x,[(-52,-1186,259),(11,-1180,280),(46,-1156,309),(61,-1140,291),
+                   (82,-1147,300),(124,-1134,273),(149,-1077,246)])
+
+    # Two rills run across the windward slope. The tread is left as a
+    # stone ford. Their incised sections resume below it in the fir grove.
+    # World coordinates also used by TraverseRocks for the broken stone lips.
+    px, pz = x+ORIGIN[0], z+ORIGIN[1]
+    u = pz+1042.
+    slide = px-.52*u-1.22*np.sin(.22*u)
+    channel = np.minimum(abs(slide-1281.),abs(slide-1307.))
+    fan = (1.-smooth(12.,27.,abs(u)))*smooth(2.1,5.8,dist)
+    cut = (1.-smooth(.24,3.1,channel))*(.94+.27*scree)
+    height += fan*(.31*(1.-smooth(.45,1.,abs(channel-4.)))-cut)
+
+    # Lower pass. A broken shoulder stands above a rock tongue reaching
+    # the edge of the grassy inside bend. Its flanks descend at different
+    # angles. Keep the low entry's view of the lake obstructed by the lip.
+    u, v = px-1353., pz+818.
+    fold = u+.49*v+2.15*np.sin(.16*v)+.47*ribs
+    lip = v+9.-.21*u+1.7*joints+.45*rock
+    crest = 259.-.13*abs(fold)+1.28*gullies+.8*rock
+    crest += 5.2*(1.-smooth(3.,15.,abs(fold+15.)))
+    crest -= .24*abs(lip)+.38*np.maximum(0.,lip)
+    crest -= 4.8*smooth(-4.,-1.,lip)+3.7*smooth(3.,6.,lip)
+    chute = 1.-smooth(1.5,6.4,abs(fold))
+    crest -= (2.9+1.6*scree)*chute
+    bank = (1.-smooth(.39,1.,np.hypot((u-7.)/69.,(v+13.)/46.)))*smooth(2.45,12.,dist)
+    height += bank*(crest-height)
+    gravel = bank*chute
+
+    # The high back wall faces both the overlook and the water stop.
+    # Fractures radiate from the east shore. Shoulders of two ribs throw
+    # the intervening gully into shade, leaving the southern outlet open.
+    theta = np.arctan2((pz+884.)/54., (px-1612.)/73.)
+    arc = smooth(-1.64,-1.22,theta)*(1.-smooth(.18,.68,theta))
+    rock_wall = arc*smooth(1.06,1.23,r)*(1.-smooth(1.34,1.78,r))*smooth(3.8,12.,dist)
+    crack = theta+.37+.092*scree+.041*teeth
+    facets = 1.-smooth(.036,.29,abs(crack+.44))
+    facets += .87*(1.-smooth(.025,.22,abs(crack-.19)))
+    rim_line = lake_y+28.+17.*facets+1.48*gullies
+    rim_line -= 6.7*smooth(1.31,1.45,r+.04*rock)
+    height += rock_wall*np.maximum(0.,rim_line-height)
+    mouth = 1.-smooth(.3,1.,np.hypot((px-1657.)/43.,(pz+811.)/51.))
+    height += mouth*smooth(1.06,1.32,r)*off*np.minimum(0.,lake_y+2.55+.5*rock-height)
+
     # Preserve the full third-chapter trigger footprint, rig footings and approach.
     old = ROOT / "ch03/env"
     desc = json.loads((old / "lines.json").read_text(encoding="utf-8"))
@@ -305,8 +552,31 @@ def bake():
     rib = np.exp(-((x-352+.43*(z+110)+2*ribs)/7)**2)*smooth(111,135,-z)*(1-smooth(169,207,-z))
     rim = 1.-smooth(1.,1.18,r)
     granite = np.clip(granite+.82*talus+.57*wall+.37*apron+.68*rib+.49*rim,0,1)
+    granite = np.maximum(granite,shoulder*(.77+.16*smooth(.01,.62,abs(rock))))
+    granite = np.maximum(granite,granite_blade)
+    granite = np.maximum(granite,np.maximum(rock_wall,np.maximum(gravel,fan*np.minimum(cut,1.))*.92))
     # Fragment tracks in stony sections, keep readable traces at the junctions.
     path = np.minimum(8,dist+smooth(-.65,.75,rock)*1.75)
+    # Leave all other chapters, the low trail and the two seam buffers intact.
+    west = np.s_[-298-z0:-z0+18, 95-x0:346-x0]
+    wx, wz = x[west], z[west]
+    chips = noise(wx-190.+.36*wz,wz*.78,2.6,713)+.54*noise(wx-190.,wz,1.48,719)
+    survey = terrain_sampler()
+    pass_relief(survey, wx, wz, dist[west], grade[west], height[west], granite[west], chips, ribs[west])
+    east = np.s_[-310-z0:318-z0, 381-x0:1261-x0]
+    eastern_slopes(survey, x[east], z[east], dist[east], height[east], granite[east],
+                   r[east], lake_y, ribs[east], scree[east])
+    bowl = np.s_[-138-z0:24-z0, 822-x0:1024-x0]
+    cirque_spurs(x[bowl], z[bowl], dist[bowl], height[bowl], granite[bowl],
+                 r[bowl], lake_y, ribs[bowl], scree[bowl])
+    # Set the two off-trail shoulders back below the summit. Move each
+    # rocky crown with its flanks so that channels survive at the top.
+    west_drop = 20.*(1.-smooth(32.,107.,np.hypot(x-208.,z+190.)))
+    # The eastern fade ends before the 105 m patch read by BakeDescent.
+    east_drop = 10.*(1.-smooth(51.,120.,np.hypot(x-1040.,z+18.)))
+    height -= (west_drop+east_drop)*smooth(9.,28.,dist)*smooth(1.12,1.36,r)
+    crossing = smooth(120.,151.,x)*(1.-smooth(275.,307.,x))*(1.-smooth(2.,6.,high_dist))
+    path -= crossing*(.72+.19*scree)*(path-dist)
     for px,pz,_ in NODES.values():
         path = np.minimum(path,dist+smooth(4,10,np.hypot(x-px,z-pz))*8)
     path = np.minimum(8, path+2.4*(1.-smooth(2,14,end)))
@@ -320,6 +590,8 @@ def bake():
     # either side of the threshold makes the shoreline continuous between grid points.
     inner = np.interp(1.-r, [0.,.035,.33], [128.,171.,255.])
     depth = np.where(lake, inner, np.clip(127.-(r-1.)*1228.,0.,127.))/255.
+    sx, sz, summit = NODES["peak"]
+    assert height[np.hypot(x-sx,z-sz)>8.].max() < (summit-1480.)/7.9
     with (OUT / "relief.bin").open("wb") as out:
         height.astype("<f4").tofile(out)
         for channel in (path/8,granite,shelter,depth):

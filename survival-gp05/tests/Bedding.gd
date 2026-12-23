@@ -74,6 +74,14 @@ func run()->void:
 	await snap("sit")
 	await tap(KEY_T)
 	check(sim.tent_until==0. and s.bedding.is_empty(),"failed pitch leaves bed packed")
+	await use("blanket")
+	var foil:MeshInstance3D=sim.trail.lying.get_node("blanket")
+	check(foil.material_override.normal_enabled and foil.mesh.get_surface_count()==1,"foil detail")
+	var heading:float=w.player.rotation.y
+	w.player.rotation.y=heading-.88
+	await snap("foil")
+	w.player.rotation.y=heading
+	await use("blanket")
 	await use("sleeping_bag")
 	check(s.bedding.size()==1 and sim.trail.lying.has_node("sleeping_bag"),"separate bag")
 	await snap("sleeping-bag")
@@ -110,6 +118,7 @@ func run()->void:
 	w.set_physics_process(false)
 	w.wind.stop()
 	w.feet.stop()
+	if is_instance_valid(sim.audio_mix):sim.audio_mix.stop_all()
 	var stop:=Time.get_ticks_msec()+300
 	while Time.get_ticks_msec()<stop:await process_frame
 	quit(failures)

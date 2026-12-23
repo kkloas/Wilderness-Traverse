@@ -2,6 +2,8 @@ extends Node3D
 # One active supply at a time. Small moving parts and left hand share contact points.
 const H=preload("res://characters/Hiker.gd")
 const PACKS={
+	"latiao":["CHILI","ac2d20"],"white_rabbit":["CANDY","4782af"],"laoganma":["CHILI","8e3528"],
+	"watermelon":["MELON","497433"],"seaweed_soup":["SOUP","336c66"],"toothpaste":["MINT","69a9ad"],
 	"energy_gel":["GEL","ef9b26"],"jerky":["JERKY","9e3920"],"zhacai":["PICKLES","749651"],
 	"trail_mix":["MIX","977548"],"snickers":["CHOCO","67362a"],"egg_sausage":["SNACK","b85c42"],
 	"naan":["NAAN","bc8040"],"cherry_tomatoes":["FRESH","42775b"],"electrolyte":["IONS","3677b3"]
@@ -187,7 +189,7 @@ func build(key:String)->void:
 				H.box(lids,accent,Vector3(0,-.015,.003),Vector3(.008,.025,.005))
 			else:
 				kind="snack";grip=2;duration=1.95
-				var pack:Array=PACKS[id]
+				var pack:Array=PACKS.get(id,["TRAIL","92704a"])
 				var paper:=H.mat(Color(pack[1]),.54)
 				var w:=.032 if id in ["energy_gel","electrolyte","snickers"] else .052
 				H.garment(self,paper,[Vector4(-.069,w,.004,0),Vector4(-.058,w,.012,0),Vector4(-.021,w*1.12,.016,.002),Vector4(.039,w*1.05,.016,0),Vector4(.062,w,.008,0),Vector4(.067,w,.004,0)])

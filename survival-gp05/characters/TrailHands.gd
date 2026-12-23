@@ -6,6 +6,7 @@ const LENGTH={"water":2.54,"first_aid":2.18,"bar":1.66,"biscuit":1.74}
 const Outfit=preload("res://characters/Outfit.gd")
 var phone:Node3D
 var glass:StandardMaterial3D
+var reception:Label3D
 var right:Node3D
 var left:Node3D
 var hand:MeshInstance3D
@@ -41,6 +42,7 @@ var lift:=0.
 var moving:=0.
 var run_pose:=0.
 var field_item:Variant
+var snack:Node3D
 const SUPPLY=preload("res://characters/Supply.gd")
 
 func _cork_material()->ShaderMaterial:
@@ -197,6 +199,7 @@ func phone_pose(progress:float,battery:float,chart:Texture2D=null)->void:
 		for part in phone.find_children("*","MeshInstance3D",true,false):
 			part.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	phone.show()
+	if is_instance_valid(reception):reception.hide()
 	stick_l.hide();stick_r.hide()
 	var lift_ratio:=smoothstep(0.,.86,progress)
 	var touch:=smoothstep(.4,.87,progress)
@@ -212,15 +215,115 @@ func phone_pose(progress:float,battery:float,chart:Texture2D=null)->void:
 	set_grip(helper,3,.91)
 	set_grip(hand,2,.68)
 
+func _ensure_reception()->void:
+	if is_instance_valid(reception):return
+	reception=Label3D.new()
+	var cjk_font:=SystemFont.new()
+	cjk_font.font_names=["Noto Sans SC","MiSans","DengXian","Microsoft YaHei UI","Arial"]
+	cjk_font.font_weight=700
+	reception.font=cjk_font
+	reception.font_size=32
+	reception.pixel_size=.00048
+	reception.position.z=.011
+	reception.outline_size=0
+	phone.add_child(reception)
+
+func search_pose(lift:float,bars:int,battery:float,temperature:float)->void:
+	phone_pose(lift,battery)
+	if not phone_visible():return
+	_ensure_reception()
+	reception.modulate=Color("bef4c8")
+	reception.show()
+	reception.text=("SIGNAL  "+"| ".repeat(bars) if bars else "SEARCH...")+"\n%d%%"%ceili(battery)
+	glass.albedo_color=Color("102326")
+	var shake:=.0015+clampf(36.-temperature,0.,3.)*.0016
+	phone.position=Vector3(.11,-.33,-.42).lerp(Vector3(.137,.084,-.385),smoothstep(0.,1.,lift))
+	phone.position+=Vector3(sin(time*14.),cos(time*18.),0.)*shake
+	phone.rotation=Vector3(.14,-.21,.08)
+	left.hide()
+	right.position=phone.position+Vector3(.094,-.044,.077)
+	right.rotation=Vector3(.27,.07,-.43)
+	set_grip(hand,3,.95)
+
+func call_pose(progress:float,display:Node3D,ringing:bool,lowered:float,touch_layout:bool)->void:
+	if phone_visible():phone.hide()
+	left.hide();stick_l.hide();stick_r.hide()
+	right.show()
+	var low:=smoothstep(0.,1.,lowered)
+	var at:=Vector3(.145,.006,-.337).lerp(Vector3(.267,-.059,-.508),low)
+	var extent:=get_viewport().get_visible_rect().size
+	var aspect:=extent.x/maxf(extent.y,1.)
+	if touch_layout:
+		# Keep the display below the tool strip and left of the action buttons.
+		at=Vector3(.122,-.009,-.39).lerp(Vector3(.213,-.032,-.549),low)
+		at.x=minf(at.x,(-at.z)*aspect*.22)
+	else:
+		at.x=minf(at.x,(-at.z)*.43*aspect-.067)
+	var buzz:=.0014 if (ringing and fposmod(time,1.5)<.62) else 0.
+	var sway:=Vector3(sin(time*38.)*buzz,sin(time*2.2)*.0016+cos(time*44.)*buzz*.6,0.)
+	display.position=Vector3(.20,-.41,-.45).lerp(at,smoothstep(0.,1.,progress))+sway
+	display.rotation=Vector3(.025,-.28,-.05).lerp(Vector3(-.10,-.38,-.076),low)
+	right.position=display.position+Vector3(.058,-.073,.072)
+	right.rotation=Vector3(.27,.07,-.43)
+	set_grip(hand,3,.95)
+
+func climb_pose(t:float,down:bool,both:bool,slope:bool,slip:bool,grips:Dictionary={})->void:
+	stick_l.hide()
+	stick_r.hide()
+	for i in 2:
+		var arm:=right if i==0 else left
+		var side:=1. if i==0 else -1.
+		arm.visible=i==0 or both
+		if not grips.is_empty():
+			arm.visible=grips.has(i)
+			if arm.visible:_plant(arm,hand if i==0 else helper,grips[i],side,t,down,slip)
+			continue
+		var u:=fposmod(t+i*.5,1.) if slope else clampf(t-i*.065,0.,1.)
+		var reach:=smoothstep(0.,.19,u)*(1.-smoothstep(.74,.94,u))
+		var push:=smoothstep(.22,.74,u)
+		if down:push=1.-push
+		var shake:=.034*exp(-pow((t-.48)/.044,2.)) if slip and i==0 else 0.
+		var contact:=Vector3(side*(.159+.04*push),-.055-.14*push-shake,-.51+.102*push)
+		arm.position=Vector3(side*.22,-.39,-.28).lerp(contact,reach)
+		arm.basis=Basis.from_euler(Vector3(.28-.12*push,side*.18,side*1.4)).scaled_local(Vector3(side,1.,1.))
+		set_grip(hand if i==0 else helper,3,.26+.49*reach)
+
+func _plant(arm:Node3D,glove:MeshInstance3D,grip:Transform3D,side:float,t:float,down:bool,slip:bool)->void:
+	# The palm faces -X in Grip.glb, with the middle finger along -Z.
+	# Rotate the palm down, then aim the cuff back towards the elbows.
+	var lag:=.054 if side<0. else 0.
+	var lock:=smoothstep(.26+lag,.43+lag,t)*(1.-smoothstep(.78-lag,.94-lag,t)) if down else smoothstep(.0+lag,.205+lag,t)*(1.-smoothstep(.56-lag,.79-lag,t))
+	var release:=.048*exp(-pow((t-.48)/.048,2.)) if slip and side>0. else 0.
+	var world:=grip.basis*Basis(Vector3.UP,side*.15)*Basis(Vector3.RIGHT,-.28)*Basis(Vector3.BACK,side*PI*.5)
+	var palm:=grip.origin+grip.basis.y*(.042+release)
+	var local:=global_basis.inverse()*world
+	var rest:=Basis.from_euler(Vector3(-.46,.20*side,1.18*side))
+	var wrist:=to_local(palm)-local*Vector3(0.,0.,-.099)
+	arm.basis=rest.slerp(local,lock).scaled_local(Vector3(side,1.,1.))
+	arm.position=Vector3(side*.29,-.48,-.17).lerp(wrist,lock)
+	set_grip(glove,3,.15+.12*(1.-lock))
+
+# Keep one packet and its labels alive between successive servings. The
+# hand rig owns it, so a scene change also releases the cached packet.
+func put_away()->void:
+	if not is_instance_valid(field_item):return
+	field_item.hide()
+	if field_item!=snack:field_item.queue_free()
+	field_item=null
+
 func use_item(id:String)->void:
-	if is_instance_valid(field_item):
-		field_item.hide()
-		field_item.queue_free()
-		field_item=null
+	put_away()
 	if not items.has(id):
-		field_item=SUPPLY.new()
-		right.add_child(field_item)
-		field_item.build(id)
+		if SUPPLY.PACKS.has(id) and is_instance_valid(snack) and snack.id==id:
+			field_item=snack
+			field_item.show()
+		else:
+			field_item=SUPPLY.new()
+			field_item.build(id)
+			right.add_child(field_item)
+			if SUPPLY.PACKS.has(id):
+				if is_instance_valid(snack):snack.queue_free()
+				snack=field_item
 	for key in items:items[key].visible=key==id
 	action=id
 	clock=0.
@@ -308,7 +411,7 @@ func update(dt:float,speed:float,pitch:float,move_mode:String="walk",gait_cycle:
 			pose(clock/length_seconds())
 			return
 		if is_instance_valid(field_item):
-			field_item.hide();field_item.queue_free();field_item=null
+			put_away()
 		else:items[action].hide()
 		action=""
 		left.hide()

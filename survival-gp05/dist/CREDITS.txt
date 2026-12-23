@@ -12,7 +12,9 @@ CC0 public domain dedication
 https://creativecommons.org/publicdomain/zero/1.0/
 
 Third-party works retain their own terms. See LICENSE for code and ASSETS.md for original assets.
-Game engine: Godot 4.6.3. https://godotengine.org/license/
+Game engine: Godot 4.8 stable. https://godotengine.org/license/
+
+TrailSerif.ttf, Copyright 2017-2023 Adobe. SIL Open Font License 1.1. See mobile/TrailSerif-OFL.txt.
 
 GP03 audio
 Switchbacks and Valley Waltz - original compositions for this game.

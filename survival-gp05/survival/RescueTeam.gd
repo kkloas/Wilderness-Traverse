@@ -39,11 +39,30 @@ func choose_entry()->Vector3:
 				best=next
 	return best
 
-func deploy(owner_sim:Variant)->void:
+func deploy(owner_sim:Variant,hiker:="")->void:
 	sim=owner_sim
 	position=choose_entry()
 	medic=preload("res://characters/Hiker.tscn").instantiate()
 	add_child(medic)
+	if not hiker.is_empty():
+		var coat:String={"light":"fleece","balanced":"shell","heavy":"down","nimble":"hiking_poncho"}[hiker]
+		if sim.trail.season==2 and coat=="fleece":coat="down"
+		medic.set_loadout(hiker,{"outer":coat,"head":"beanie"},{"water":1,"pad":1})
+		medic.set_process(false)
+	else:
+		outfit_medic()
+	add_child(boots)
+	add_child(voice)
+	boots.bus=&"Foley"
+	voice.bus=&"Voice"
+	voice.position.y=1.45
+	voice.unit_size=7.
+	voice.pitch_scale=1.
+	boots.unit_size=3.
+	boots.volume_db=-12.
+	look_at(Vector3(sim.scene.player.position.x,position.y,sim.scene.player.position.z))
+
+func outfit_medic()->void:
 	medic.set_loadout("balanced",{"outer":"shell","face":"buff_gaiter","legs":"gaiters"},{"headlamp":1,"water":1,"sleeping_bag":1})
 	medic.textile.set_shader_parameter("dye",Color("ff521d"))
 	medic.set_process(false)
@@ -64,16 +83,6 @@ func deploy(owner_sim:Variant)->void:
 	lens.material_override=glow
 	lamp.add_child(lens)
 	lens.position.z=-.046
-	add_child(boots)
-	add_child(voice)
-	boots.bus=&"Foley"
-	voice.bus=&"Voice"
-	voice.position.y=1.45
-	voice.unit_size=7.
-	voice.pitch_scale=1.
-	boots.unit_size=3.
-	boots.volume_db=-12.
-	look_at(Vector3(sim.scene.player.position.x,position.y,sim.scene.player.position.z))
 
 func say(id:String)->void:
 	voice.stream=load("res://sound/rescue/"+id+".wav")
@@ -86,16 +95,17 @@ func bearing()->String:
 	if absf(local.x)>absf(local.z)*.34:return "左侧" if local.x<0. else "右侧"
 	return "前方"
 
-func approach(dt:float)->bool:
+func approach(dt:float,destination:=Vector3.INF,stop_at:=1.55)->bool:
 	age+=dt
 	var w:Variant=sim.scene
 	var here:Vector2=w.p2(position)
-	var offset:Vector2=w.p2(w.player.position)-here
+	var goal:Vector3=w.player.position if destination==Vector3.INF else destination
+	var offset:Vector2=w.p2(goal)-here
 	var distance:=offset.length()
 	var speed:=clampf((distance-1.25)*1.7,.48,2.3)
 	var direction:=offset.normalized()
 	var before:=position
-	if distance>1.55:
+	if distance>stop_at:
 		# Look ahead to avoid trees and boulders, also if the caller has moved.
 		for angle:float in [detour,0.,.63,-.63,1.19,-1.19,1.67,-1.67]:
 			var step:=direction.rotated(angle)
@@ -117,7 +127,7 @@ func approach(dt:float)->bool:
 		if sim.foot_sounds.has(surface):
 			boots.stream=sim.foot_sounds[surface][rng.randi_range(0,3)]
 			boots.play()
-	return distance<=1.55 or (blocked>.7 and distance<2.6 and clear_path(position,w.player.position))
+	return distance<=stop_at or (blocked>.7 and distance<2.6 and clear_path(position,goal))
 
 func attend(dt:float,t:float)->void:
 	var focus:Vector3=sim.scene.player.position-position

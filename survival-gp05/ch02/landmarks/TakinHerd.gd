@@ -3,14 +3,53 @@ extends Node3D
 const AUTUMN:=[Vector2(281,-294),Vector2(282,-287),Vector2(281.8,-282),Vector2(281,-278),Vector2(278,-275.6),Vector2(274,-278),Vector2(272,-283),Vector2(271,-288)]
 const SUMMER:=[Vector2(388,-371),Vector2(393,-370.6),Vector2(397,-370),Vector2(402,-370.5),Vector2(406,-372),Vector2(409,-373.5),Vector2(411,-371)]
 const STEP:=.1
-enum State { FAR, GRAZE, ALERT, CROSS, RETREAT, GONE }
+enum State { FAR, GRAZE, ALERT, CROSS, RETREAT, GONE, CURIOUS }
+var food:Node3D
+var food_id:=""
+var detour:=Vector2.ZERO
+var sniff:=0.
+
+func register_food(pos:Vector3,id:String)->void:
+	if animals.is_empty() or state not in [State.GRAZE,State.CROSS] or animals[0].position.distance_to(pos)>=18.:return
+	if is_instance_valid(food):food.queue_free()
+	food=preload("res://characters/Prop.gd").new()
+	add_child(food)
+	food.setup("biscuit" if id=="biscuit" else "bar")
+	food.position=pos+Vector3.UP*.035
+	food_id=id
+	food.scale=Vector3.ONE*1.32
+	sniff=0.
+
+func _investigate(dt:float)->void:
+	if state!=State.CURIOUS:
+		detour=detour.move_toward(Vector2.ZERO,dt*(2.4 if state==State.RETREAT else .94))
+		return
+	var aim:Vector2=world.p2(food.position)-trail.sample_baked(distance)
+	var goal:=aim.limit_length(maxf(0.,aim.length()-1.2))
+	var old:=detour
+	if timer>.64:detour=detour.move_toward(goal,dt*.89)
+	cadence+=old.distance_to(detour)*4.8
+	if detour.distance_to(goal)>.04:return
+	if sniff==0.:_sound("leaf",.49)
+	sniff+=dt
+	if sniff<2.5:return
+	if food_id=="biscuit":
+		sim.hint("羚牛淡定地吃掉了你扔在路边的压缩干粮...")
+		sim.core._event("takin_ate_biscuit")
+		food.queue_free()
+	else:
+		food.scale.y=.16
+		sim.hint("羚牛闻了闻路餐, 一脚踩扁后走开了")
+	food=null
+	_change(State.CROSS)
+
 var state:=State.FAR
 var origin:=Vector2.ZERO
 var trail:=Curve2D.new()
 var world:Variant
 var sim:Variant
 var animals:Array[MeshInstance3D]=[]
-var rustle:=AudioStreamPlayer3D.new()
+var rustle:AudioStreamPlayer3D
 var hoofs:MultiMesh
 var limit:=0.
 var distance:=0.
@@ -67,11 +106,12 @@ func _physics_process(dt:float)->void:
 	clock+=dt
 	timer+=dt
 	var speed:=0.
-	if state==State.CROSS:speed=.91
+	if state==State.CROSS and detour.length()<.5:speed=.91
 	elif state==State.RETREAT and (direction>0. or timer>.82):speed=2.46
 	elif state==State.ALERT and blocked and timer>1.9 and timer<2.46:speed=.53
 	moving=move_toward(moving,speed,dt*2.8)
-	look=move_toward(look,float(state!=State.GRAZE and state!=State.GONE),dt*2.1)
+	_investigate(dt)
+	look=move_toward(look,float(state!=State.GRAZE and state!=State.GONE and (state!=State.CURIOUS or sniff<=0.)),dt*2.1)
 	var previous:=distance
 	distance=clampf(distance+moving*direction*dt,2.45,limit)
 	cadence+=absf(distance-previous)*4.8
@@ -116,11 +156,14 @@ func _decide(p:Vector2)->void:
 		noisy=noisy or pole_time>0.
 		pole_time=1.4
 		taps=sim.taps_played
-	if state in [State.GRAZE,State.CROSS]:
+	if state in [State.GRAZE,State.CROSS,State.CURIOUS]:
 		if rescue or d<5.2 or (d<14. and noisy):
 			blocked=not rescue and not noisy and d>2.6 and trail.sample_baked(minf(distance+3.,limit)).distance_to(p)<2.2
 			_change(State.ALERT)
 			_sound("leaf",.78)
+		elif state!=State.CURIOUS and is_instance_valid(food) and d>6.5 and p.distance_to(world.p2(food.position))>6.5 and not noisy and animals[0].position.distance_to(food.position)<18.:
+			_change(State.CURIOUS)
+			_sound("leaf",.56)
 		elif state==State.GRAZE and timer>6.5:
 			_change(State.CROSS)
 			_sound("leaf",.44)
@@ -148,6 +191,7 @@ func _build_pair()->void:
 		add_child(actor)
 		animals.append(actor)
 		_pose(i,10.)
+	rustle=AudioStreamPlayer3D.new()
 	rustle.max_distance=35.
 	rustle.unit_size=6.
 	rustle.volume_db=-8.
@@ -159,6 +203,10 @@ func _pose(i:int,dt:float)->void:
 	var t:=distance-2.38*i
 	var p:=trail.sample_baked(t)
 	var f:=trail.sample_baked(maxf(0.,t-.4)).direction_to(trail.sample_baked(minf(limit,t+.4)))*direction
+	if i==0:
+		p+=detour
+		if state==State.CURIOUS:f=p.direction_to(world.p2(food.position))
+		elif detour.length()>.2:f=-detour.normalized()
 	var yaw:=atan2(-f.x,-f.y)
 	a.rotation.y=rotate_toward(a.rotation.y,yaw,dt*3.8)
 	f=Vector2(-sin(a.rotation.y),-cos(a.rotation.y))
@@ -175,7 +223,8 @@ func _pose(i:int,dt:float)->void:
 		var toward:=p.direction_to(world.p2(world.player.position))
 		turn=clampf(f.cross(toward),-.58,.58)
 	var mat:=a.material_override as ShaderMaterial
-	mat.set_shader_parameter("pose",Vector4(head,cadence+2.*i,clampf(moving,0.,1.),turn))
+	var investigate:=i==0 and ((state==State.CURIOUS and timer>.64 and sniff<=0.) or (state!=State.CURIOUS and detour.length()>.2))
+	mat.set_shader_parameter("pose",Vector4(head,cadence+2.*i,.89 if investigate else clampf(moving,0.,1.),turn))
 	mat.set_shader_parameter("feet",Vector2(fore,hind))
 
 func _build_tracks()->void:

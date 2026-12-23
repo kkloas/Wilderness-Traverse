@@ -3,6 +3,7 @@
 /survival-gp05/dist/*
 !/survival-gp05/dist/.gdignore
 !/survival-gp05/dist/CREDITS.txt
+!/survival-gp05/dist/PLAY.txt
 /survival-gp05/shots/*
 !/survival-gp05/shots/.gdignore
 /survival-gp05/art/_backup_v1/
@@ -16,6 +17,9 @@ export_credentials.cfg
 *.keystore
 *.exe
 *.pck
+*.apk
+*.aab
+*.jks
 *.zip
 *.log
 __pycache__/

@@ -1,8 +1,8 @@
 extends RefCounted
 
 # One press starts a jog. Only a sustained press while moving can build speed.
-const TAP:=.28
-const BUILD:=2.15
+const TAP:=.25
+const BUILD:=2.25
 var jog:=false
 var held:=false
 var was_jog:=false
@@ -35,7 +35,7 @@ func advance(dt:float,has_direction:bool,can_sprint:bool)->String:
 	moving=true
 	if held:elapsed+=dt
 	if held and can_sprint:
-		blend=smoothstep(TAP,TAP+BUILD,elapsed)
+		blend=clampf((elapsed-TAP)/BUILD,0.,1.)
 	else:
 		blend=0.
 	if not held and not jog:return "walk"

@@ -126,9 +126,21 @@ func test()->void:
 	press(KEY_CTRL,false);press(KEY_W,false)
 	check(not sim.trail.slide and s.injury==0 and w.p2(w.player.position).distance_to(Vector2(372,-275))>.65,"cautious descent")
 	await frames(12)
+	w.player.position=w.at(Cross.gully_point(0.,12.),.06)
+	w.player.velocity=Vector3.ZERO
+	sim.trail.enter(false)
+	w.player.rotation.y=-.64
+	await frames(8)
+	press(KEY_W);press(KEY_SHIFT)
+	await frames(32)
+	check(sim.core.tilt!=0 and not sim.trail.slide,"show direction on a slippery step")
+	press(KEY_W,false);press(KEY_SHIFT,false)
+	await frames(130)
+	check(not sim.trail.slide and sim.core.tilt==0 and sim.core.falls==0 and s.injury==0,"stopping regains balance without another slip")
 	for brake in [true,false]:
-		# Lower on the same slope, a shorter uncontrolled slide is survivable.
-		w.player.position=w.at(Cross.gully_point(0.,12.),.06)
+		# Allow about a metre of movement during the warning before the
+		# original 12 m mark, where the unbraked slide is survivable.
+		w.player.position=w.at(Cross.gully_point(0.,11.),.06)
 		w.player.velocity=Vector3.ZERO
 		sim.trail.enter(false)
 		w.player.rotation.y=-.64
@@ -136,6 +148,12 @@ func test()->void:
 		await frames(8)
 		press(KEY_W);press(KEY_SHIFT)
 		await frames(5)
+		check(not sim.trail.slide and sim.core.tilt!=0 and s.risk>27.,"warning before slide")
+		await frames(80)
+		check(not sim.trail.slide and s.injury==0,"time to correct on the gully")
+		for i in 12:
+			await physics_frame
+			if sim.trail.slide:break
 		press(KEY_W,false);press(KEY_SHIFT,false)
 		check(sim.trail.slide,"auto slide")
 		if brake:press(KEY_S)
@@ -173,9 +191,10 @@ func test()->void:
 	check(sim.phase=="result" and sim.core.outcome=="rescued","rescue")
 	await snap("rescue")
 	print("FINISH errors=",errors)
-	sim.scene.set_physics_process(false)
-	sim.scene.set_process(false)
-	sim.scene.wind.stop()
-	var shutdown_ms:=Time.get_ticks_msec()+250
-	while Time.get_ticks_msec()<shutdown_ms:await process_frame
+	paused=true
+	for kind in ["AudioStreamPlayer","AudioStreamPlayer3D"]:
+		for player in root.find_children("*",kind,true,false):player.stop()
+	for i in 12:
+		OS.delay_msec(10)
+		await process_frame
 	quit(errors)

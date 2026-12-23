@@ -9,6 +9,7 @@ uniform float squall;
 void vertex(){
     POSITION=vec4(VERTEX.xy,1.,1.);
 }
+#include "res://mobile/Display.gdshaderinc"
 void fragment(){
     float z=textureLod(scene_depth,SCREEN_UV,0.).r;
     vec4 view=INV_PROJECTION_MATRIX*vec4(SCREEN_UV*2.-1.,z,1.);
@@ -45,7 +46,9 @@ void fragment(){
         trans*=1.-opacity;
         if(trans<.008){break;}
     }
-    valley_clouds(eye,dir,metric,noise_offset,drift,vec2(127.,145.),radiance,trans);
+    vec2 ridge=vec2(167.,233.)+smoothstep(490.,700.,eye.x)*16.;
+    vec2 alt=mix(vec2(127.,145.),ridge,smoothstep(350.,448.,eye.x));
+    valley_clouds(eye,dir,metric,noise_offset,drift,alt,radiance,trans);
     // B/C targets include every surface, the flags and the sky. Keep feet visible looking down.
     float near_clear=min(1.20,front.z*.52)+.89*smoothstep(.48,.97,-dir.y);
     float travel=max(0.,metric-near_clear)/max(.48,front.z-near_clear);
@@ -56,7 +59,7 @@ void fragment(){
     vec3 wash=mix(vec3(.363,.439,.536),vec3(.677,.72,.769),eddy);
     radiance=mix(radiance,wash,dense);
     float opacity=1.-trans*(1.-dense);
-    ALBEDO=radiance/max(.00001,opacity);
+    ALBEDO=display_rgb(radiance/max(.00001,opacity));
     ALPHA=opacity;
 }
 

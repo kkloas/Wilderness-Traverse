@@ -20,6 +20,12 @@ var origin:Vector2
 var ratio:float
 var trail:PackedVector2Array
 var bypass:PackedVector2Array
+const ROCK_LINE:=Color("ffce78")
+var shortcut:=PackedVector2Array()
+var cut_profile:=PackedVector2Array()
+var cut_samples:=PackedVector2Array()
+var cut_index:=-1
+var cut_length:=0.
 var labels:Array
 var section:=PackedVector2Array()
 var diversion:=PackedVector2Array()
@@ -88,6 +94,16 @@ func build_profile(w:Variant)->void:
 	profile_note="绕行 %.0f m   /   多走 %.0f m   /   最低 %.0f m"%[diversion[-1].x,extra,branch_min]
 	var scale_x:=482./section[-1].x
 	var scale_y:=59./maxf(1.,top-base)
+	cut_samples.clear()
+	cut_profile.clear()
+	if not shortcut.is_empty():
+		cut_profile=profile_samples(w,shortcut,cut_samples)
+		cut_length=cut_profile[-1].x
+		var split:=chainage(shortcut[0])
+		var join:=chainage(shortcut[-1])
+		for i in cut_profile.size():
+			var sample:=cut_profile[i]
+			cut_profile[i]=Vector2(1001.+lerpf(split,join,sample.x/cut_length)*scale_x,693.-(sample.y-base)*scale_y)
 	# Align the branch at both junctions. Its true length is printed separately.
 	for i in diversion.size():
 		var p:=diversion[i]
@@ -102,6 +118,7 @@ func profile_fix(p:Vector2)->void:
 		last_fix=p
 		var best:=INF
 		branch_index=-1
+		cut_index=-1
 		for i in main_samples.size():
 			var gap:=p.distance_squared_to(main_samples[i])
 			if gap<best:
@@ -112,13 +129,24 @@ func profile_fix(p:Vector2)->void:
 			if gap<best:
 				branch_index=i
 				best=gap
-		if branch_index>=0:
+		for i in cut_samples.size():
+			var gap:=p.distance_squared_to(cut_samples[i])
+			if gap<best:
+				cut_index=i
+				branch_index=-1
+				best=gap
+		if cut_index>=0:
+			while main_index>0 and section[main_index].x>cut_profile[0].x:main_index-=1
+		elif branch_index>=0:
 			while main_index>0 and section[main_index].x>diversion[0].x:main_index-=1
 	var pnode:=section[main_index]
 	if main_index>0:f.draw_polyline(section.slice(0,main_index+1),f.MINT,3.,true)
 	if branch_index>=0:
 		pnode=diversion[branch_index]
 		if branch_index>0:dashed(diversion.slice(0,branch_index+1),f.MINT,3.,6.)
+	if cut_index>=0:
+		pnode=cut_profile[cut_index]
+		if cut_index>0:dashed(cut_profile.slice(0,cut_index+1),f.MINT,3.,4.)
 	f.draw_circle(pnode,6.,Color("fef9f2"))
 	f.draw_circle(pnode,4.,Color("175894"))
 
@@ -188,16 +216,20 @@ func draw(canvas:Control,owner_node:Node)->void:
 	f.draw_texture_rect(f.ui_tex("brush_divider"),Rect2(64,98,1468,7),false,Color(f.PARCH,.28))
 	if chart:
 		if d.paper_map or d.nav_ok:atlas()
-		else:f.label(800,450,"手机已关机 / Tab 查看充电宝",26,f.AMBER,1,true)
+		else:f.label(800,450,"手机冻关机 / 暖宝宝, 帐篷或棚屋回温" if d.state.phone_frozen else "手机已关机 / Tab 查看充电宝",26,f.AMBER,1,true)
 	else:profile()
 	f.line(64,808,1532,808,Color(f.PARCH,.14),1.)
 	f.label(68,838,"秦岭虚构徒步路线  ·  仅供游戏体验" if chart else "在途体况档案  ·  查看时自动暂停",15,Color(f.PARCH,.70))
 	if chart and not d.paper_map and d.nav_ok:
-		var wx:Dictionary=d.weather
+		var wx:Dictionary=d.phone_weather
 		var next:String=sim.core.next_weather()
+		var shown:float=wx.air_temperature
+		if d.effects and d.state.delirium>.45 and d.season!=2 and fmod(d.state.elapsed,3.)<1.:shown=26.
+		f.label(975,121,"信号 %d/3  /  按住 U 搜信号"%sim.radio.network() if sim.radio.gps_shift()==Vector2.ZERO else "GPS 弱信号 +/-8m  /  U 搜信号校准",16,f.AMBER)
 		var forecast:String="预计 "+f.ui._weather(next) if next!="" else "天气稳定"
 		if wx.warning!="":forecast="即将转为 "+str(wx.warning_label)
-		f.mlabel(1532,838,"%02d:%02d   %s  %.0f C   风速 %.1f m/s   %s   |   电量 %d%%"%[int(d.state.world_minutes/60)%24,int(d.state.world_minutes)%60,f.ui._weather(wx),wx.temperature,wx.get("local_wind",wx.wind),forecast,ceili(d.state.battery)],17,f.AMBER if d.state.battery<=15. or wx.warning!="" else f.MINT,2,true)
+		if wx.get("offline",false):forecast="离线 / 上次天气记录"
+		f.mlabel(1532,838,"%02d:%02d   %s  %.0f C   空气湿度 %d%%   风速 %.1f m/s   %s   |   电量 %d%%"%[int(d.state.world_minutes/60)%24,int(d.state.world_minutes)%60,f.ui._weather(wx),shown,roundi(wx.humidity*100.),wx.get("local_wind",wx.wind),forecast,ceili(d.state.battery)],17,f.AMBER if d.state.battery<=15. or wx.warning!="" else f.MINT,2,true)
 		if d.state.battery<=15.:f.rect(31,23,1538,854,Color("03091638"),28)
 	elif not chart:f.mlabel(1532,838,"背负 %.2f kg"%d.weight,16,f.IV,2,true)
 	f=null
@@ -262,7 +294,7 @@ func profile()->void:
 		["能量",s.energy,"%.0f"%s.energy,"路餐补充能量。缺食会拖慢体力恢复，耗尽后持续损失生命。"],
 		["水分",s.hydration,"%.0f"%s.hydration,"行进与跑动持续消耗水分。缺水会降低步速与体力恢复。"],
 		["心率",s.hr/1.86,"%d bpm"%s.hr,"跑步与连续爬坡推高心率。原地坐休后心率逐步回落，不会瞬间平复。"],
-		["核心体温",clampf((s.temperature-32.)*18.,0.,100.),"%.1f °C"%s.temperature,"山风与湿衣会加快散热。添衣或在背风处休整可减少体热散失。"],
+		["核心体温",clampf((s.temperature-32.)*18.,0.,100.),"%.1f °C"%s.temperature,"失温可能引发燥热错觉. 这里显示真实体温, 注意保暖." if s.delirium>.25 else "山风与湿衣会加快散热。添衣或在背风处休整可减少体热散失。"],
 		["眩晕",s.dizzy,"%d%%"%s.dizzy,"海拔、快速爬升与透支共同影响眩晕。放慢步速或坐休可缓和。"],
 		["失衡",s.risk,"%d%%"%s.risk,"失衡时松开 Shift 或向反侧调整；若已滑坠，按住 S 减速并 A / D 纠偏。"],
 		["衣物湿度",s.wetness*100,"%d%%"%(s.wetness*100),"防雨层能阻挡浸湿。衣物越湿，越容易在强风里失温和打滑。"],
@@ -339,7 +371,8 @@ func profile()->void:
 
 	# Protection & Active Effects Row
 	var tags:=PackedStringArray()
-	var aliases:={"electrolyte":"电解质","warmer":"暖贴","satiety":"耐饿","painkiller":"镇痛","blister":"护足","foot_warmer":"暖脚","altitude":"高原安","caffeine":"提神","fever":"退热","plastic_wrap":"垃圾袋应急"}
+	var aliases:={"electrolyte":"电解质","warmer":"暖贴","satiety":"耐饿","painkiller":"镇痛","blister":"护足","foot_warmer":"暖脚","altitude":"高原安","caffeine":"提神","fever":"退热","plastic_wrap":"垃圾袋应急","shroom_trip":"见手青致幻","stomach_upset":"生水闹肚子"}
+	if s.altitude_med_until<=s.elapsed:aliases.altitude="吸氧"
 	for k in aliases:
 		if s.buffs[k]>0.:tags.append(aliases[k])
 	var gear:Vector3=f.ui._protection(d.equipped)
@@ -356,16 +389,22 @@ func profile()->void:
 	var note:="轻按 R 喊话, 长按 R 请求救援"
 	if d.season!=2:
 		if s.dizzy>28.:note="出现眩晕, 请放慢脚步"
+		if s.altitude_stage==1:note="轻度高反仍在持续, 休整或下撤"
 		if s.illness>0:note="注意补水, 换干衣后在背风处休整"
 		if s.altitude_stage>=2:note="高反加重, 停止冲刺, 休整或下撤"
+		if s.altitude_stage>0 and s.altitude_med_until>s.elapsed:note="高原安生效中, 停下休整可逐渐缓解"
 		if not s.wounds.is_empty():note="↓ 缓解    ↑ 加重    停下休息, 喷雾或包扎可加快恢复"
 		if s.wounds.values().has(4):note="骨折须固定并休息, 恢复承重后才能起身"
 		if s.down and sim.core.can_rise():note="可以按 Space 尝试起身"
 	var pending:bool=sim.trail.rescue_pending
 	var active:bool=sim.rescue.stage!=""
-	if active:note="已进入救援流程, 仍需留意保暖和补给"
+	if active:note="按住 X 快进等待, 松开即停. 留意保暖和补给"
+	elif sim.rescue.aid.phase=="offer" and sim.rescue.aid.given:note="可请身边的驴友代为求援"
+	elif not sim.radio.can_call():
+		f.label(724,706,sim.radio.call_error(),15,f.AMBER,0,true)
+		if pending or s.wounds.is_empty():note="无法拨号 / 轻按 R 喊话, 停下按住 X 等驴友"
 	f.line(724,684,1532,684,Color(f.PARCH,.15),1.)
-	f.label(724,734,"确认后等待接应, 获救即结束本局" if pending else note,17,f.DANGER if pending else f.MINT,0,true)
+	f.label(724,734,"确认后等待接应, 获救即结束本局" if pending and sim.radio.can_call() else note,17,f.DANGER if pending else f.MINT,0,true)
 	f.brush_action(1272,706,260,54,"等待救援" if active else ("确认求救" if pending else "求救撤离"),"rescue",pending,sim.trail.slide or active)
 
 func prepare(w:Variant,ch:int)->void:
@@ -373,19 +412,28 @@ func prepare(w:Variant,ch:int)->void:
 	sheet=ch
 	trail=PackedVector2Array()
 	bypass=PackedVector2Array()
+	shortcut=PackedVector2Array()
 	if ch<3:
+		shortcut=w.shortcut.line
 		for p in w.PATH:trail.append(w.p2(p))
 		if ch==1:
 			trail.append_array([w.CAMP_E,w.CAMP_NE,w.EXIT])
+			trail.append_array(Cross.MAIN.slice(3,5))
+			trail.append(Cross.STATION[1])
 			bypass=PackedVector2Array([w.FORK_A,w.FORK_M,w.FORK_C])
-			labels=[[trail[0],"棠口林道"],[w.FORK_M,"倒木岔口"],[trail[4],"林脊"],[w.LOOK,"林窗"],[w.CAMP,"冷杉旧棚"]]
+			labels=[[trail[0],"棠口林道"],[w.FORK_M,"倒木岔口"],[trail[w.FORK_INDEX+2],"林脊"],[w.LOOK,"林窗","window"],[w.CAMP,"冷杉旧棚"]]
 		else:
 			for p in w.FORK:bypass.append(w.p2(p))
-			labels=[[trail[0],"旧棚"],[w.LOOK,"风口"],[w.JUNCTION,"盆景原"],[Cross.EXIT,"沟口下撤"],[trail[28],"白石坡"],[w.EXIT,"双裂岩门"],[w.TREE,"偏冠树"]]
+			trail.append_array(w.ridge_line.slice(27,50))
+			trail.append(Cross.STATION[2])
+			labels=[[trail[0],"旧棚"],[w.LOOK,"风口","edge"],[w.JUNCTION,"盆景原"],[Cross.EXIT,"沟口下撤"],[w.WHITE,"白石坡","white_slope"],[w.EXIT,"双裂岩门"],[w.TREE,"偏冠树","hut"],[w.ENCLOSURE,"白起庙遗址","baiqi"]]
 	elif ch>=4:
 		traverse.prepare(self,w,ch)
 	else:
 		trail=w.upper.slice(26,947)
+		if Scenario.five:
+			trail.append_array(w.approach.slice(1,-1))
+			trail.append(Cross.STATION[3])
 		bypass=w.lee
 		labels=[[w.main(0),"敖山大梁"],[w.main(240),"鞍部"],[w.main(408),"白裂石"],[w.main(610),"水洼子"],[w.main(687),"撤离岔口"],[w.M,"导向架"]]
 	var bounds:=Rect2(trail[0],Vector2.ZERO)
@@ -394,9 +442,11 @@ func prepare(w:Variant,ch:int)->void:
 	if ch==5:bounds=bounds.expand(w.routes.nodes.station)
 	var area:=Rect2(w.offset,Vector2(w.nx-1,w.nz-1)) if ch>=3 else Rect2(w.ORIGIN,Vector2(w.NX-1,w.NZ-1)*w.STEP)
 	ratio=minf((BOX.size.x-135.)/bounds.size.x,(BOX.size.y-99.)/bounds.size.y)
-	ratio=maxf(ratio,maxf(BOX.size.x/area.size.x,BOX.size.y/area.size.y))
+	# The descent runs north. Keep both ends in frame and mask unsurveyed side margins.
+	if ch!=6:ratio=maxf(ratio,maxf(BOX.size.x/area.size.x,BOX.size.y/area.size.y))
 	var extent:=BOX.size/ratio
 	origin=(bounds.get_center()-extent*.5).clamp(area.position,(area.end-extent).max(area.position))
+	if ch==6 and extent.x>area.size.x:origin.x=area.get_center().x-extent.x*.5
 	if ch<4:build_profile(w)
 	var step:=BOX.size.x/(DIM.x*ratio)
 	var cover:=woodland(w,step) if ch<3 else PackedByteArray()
@@ -450,6 +500,9 @@ func prepare(w:Variant,ch:int)->void:
 			var i:=y*DIM.x+x
 			var a:=heights[i]
 			var uv:=origin+Vector2(x,y)*step
+			if ch==6 and not area.has_point(uv):
+				img.set_pixel(x,y,Color("19282a"))
+				continue
 			var broad:=canopy.get_noise_2dv(uv)
 			var leaf:=canopy.get_noise_2dv(uv*6.4)
 			var dx:=(heights[y*DIM.x+mini(x+3,DIM.x-1)]-heights[y*DIM.x+maxi(0,x-3)])/(step*6.)
@@ -463,6 +516,7 @@ func prepare(w:Variant,ch:int)->void:
 				var cell:=uv-area.position
 				var granite:=weights[offset+roundi(cell.y)*stride+roundi(cell.x)]/255.
 				hue=Color("546c42").lerp(hill,smoothstep(192.,239.,a+9.*broad))
+				if ch==6:hue=hue.lerp(forest,w.canopy(uv))
 				hue=hue.lerp(rock,smoothstep(.22,.86,granite+.12*broad+.065*leaf))
 			else:
 				var density:=cover[i]/255.
@@ -491,8 +545,10 @@ func prepare(w:Variant,ch:int)->void:
 	overlay=ImageTexture.create_from_image(lines)
 	# Preview on the handheld display before the detailed map opens.
 	var preview_paths:Array=traverse.paths if ch>=4 else [bypass,trail]
+	if ch<3:preview_paths.append(shortcut)
 	for route_points:PackedVector2Array in preview_paths:
 		var color:=Color("eb7646") if route_points==trail else Color("91dca8")
+		if ch<3 and route_points==shortcut:color=ROCK_LINE
 		if ch>=4:color=traverse.colors[preview_paths.find(route_points)]
 		for i in range(1,route_points.size()):
 			var a:Vector2=(project(route_points[i-1])-BOX.position)*Vector2(DIM)/BOX.size
@@ -544,6 +600,9 @@ func route(points:PackedVector2Array,kind:String)->void:
 	elif kind=="bypass":
 		f.draw_polyline(stroke,Color("070e0c48"),4.8,true)
 		dashed(stroke,Color("a9d6bee0"),2.6,7.5)
+	elif kind=="shortcut":
+		f.draw_polyline(stroke,Color("1b180da8"),5.8,true)
+		dashed(stroke,ROCK_LINE,3.,5.)
 	else:
 		f.draw_polyline(stroke,Color("070e0c46"),4.6,true)
 		dashed(stroke,Color("8ec2dde0"),2.5,6.0)
@@ -566,6 +625,16 @@ func atlas()->void:
 		return
 	route(trail,"main")
 	route(bypass,"bypass")
+	if ch<3:route(shortcut,"shortcut")
+	if not d.paper_map and d.nav_ok and d.inventory.has("wild_track"):
+		var path:=PackedVector2Array()
+		for q in sim.radio.line:path.append(project(q))
+		var violet:=Color("cb93ff")
+		dashed(path,Color("27103c"),5.,6.)
+		dashed(path,violet,3.,6.)
+		f.rect(342,741,325,36,Color("140f1ddd"),6)
+		dashed(PackedVector2Array([Vector2(358,759),Vector2(405,759)]),violet,3.,7.)
+		f.label(418,759,"网友轨迹(有腿就行)",17,violet,0,true)
 	for i in labels.size():
 		var pos:=project(labels[i][0])
 		var x:=pos.x
@@ -587,14 +656,19 @@ func atlas()->void:
 		if ch==2 and i==0:y_label+=9
 		if ch==2 and i==1:y_label+=12
 		if ch==2 and i==3:y_label-=10
+		if n=="白起庙遗址":y_label-=15.
 		if n in ["导向架","鞍部"]:
 			y_label-=14.
 			f.line(x+5,y-3,anchor-3,y_label,Color("f3efe2aa"),1.2)
-		var lw:float=f.serif.get_string_size(n,0,-1,19).x
-		var at_label:=Vector2(anchor-(lw if flip else 0.),y_label+7.)
-		f.draw_string_outline(f.serif,at_label,n,0,-1,19,4,Color("070e10cc"))
-		f.draw_string(f.serif,at_label,n,0,-1,19,Color("f5efe0"))
+		var ink:=Color("f5efe0")
+		if labels[i].size()>2:
+			var done:bool=sim.visited(labels[i][2])
+			ink=f.MINT if done else Color("ffca79")
+			f.draw_arc(pos,11.,0.,TAU,28,ink,2.,true)
+			if done:n+=" · 已到"
+		f.slabel(anchor,y_label,n,20,ink,2 if flip else 0,true)
 	var p:Vector2=w.p2(w.player.position)
+	if not d.paper_map:p+=sim.radio.gps_shift()
 	var loc:=project(p)
 	if not d.paper_map and d.state.battery>0. and not BOX.grow(-14).has_point(loc):
 		var at_edge:=loc.clamp(BOX.position+Vector2(22,22),BOX.end-Vector2(22,22))
@@ -620,7 +694,17 @@ func atlas()->void:
 	else:
 		f.label(978,232,"海拔 %.0f m / 爬升 +%.0f m / 航向 %03d 度"%[d.state.altitude,d.state.ascent,int(degrees)],16,f.SOFT)
 	f.brush_action(1332,154,196,46,"隐藏等高线" if contours else "叠加等高线","contours",false)
-	var notes:Array=[[],[["林道折返","沿橙标爬升, 倒木处可从西侧绕行."],["林窗回望","穿过林脊再往南折, 可回望山脚."],["冷杉旧棚","搜索营地, 从棚后石阶穿过林线."]],[["风口分行","往西进盆景原. 沟口仅标出终点."],["林间石坡","无路标, 蹲行试探落脚点, 避开陡坎."],["盆景原","西侧树岛避风, 东侧直上白石坡更短."]],[["鞍部选路","沿迎风脊抄近, 或下背风沟再汇合."],["水洼子旧营地","搜索补给, 前方岔口可决定提前撤离."],["山顶导向架","穿过斜石肋, 到导向架后方完成穿越."]]][ch]
+	var notes:Array=[[],
+		[["林道折返","沿橙标爬升, 倒木处可从西侧绕行."],["攀石近道","林脊弯内有一道石坎, 骑车沿红线走主路."],["冷杉旧棚","过林窗回望山脚, 搜索营地后从棚后穿过林线."]],
+		[["攀石近道","风口前有两道石坎, 骑车沿红线走主路."],["风口分行","往西进盆景原. 沟口仅标出终点."],["盆景原","西侧树岛避风, 东侧直上白石坡更短."]],
+		[["鞍部选路","沿迎风脊抄近, 或下背风沟再汇合."],["水洼子旧营地","搜索补给, 前方岔口可决定提前撤离."],["山顶导向架","穿过斜石肋, 到导向架后方完成穿越."]]][ch]
+	if ch<=2:
+		var count:=0
+		for site in sim.sights:
+			if sim.visited(site[0]):count+=1
+		notes[2]=["可选打卡  %d / %d"%[count,sim.sights.size()],"靠近金圈按 E 打卡, 带微单可拍照减压."]
+		if ch==1:notes[0]=["林窗回望","越过倒木, 在林窗回望来时的岔口."]
+		else:notes[1]=["白石坡与白起庙遗址","白石坡往东, 找缺口处系着红布的石墙."]
 	if ch==3 and d.five:notes[2]=["导向架后坡","从导向架后方继续向东, 到飞航梁选线."]
 	for i in 3:
 		var y:=308.+100*i
@@ -634,11 +718,15 @@ func atlas()->void:
 	f.line(1001,699,1483,699,Color(f.PARCH,.20),1.)
 	f.draw_polyline(section,Color("d95936"),2.4,true)
 	dashed(diversion,Color("a9d6be"),2.6,6.)
+	if ch<3:dashed(cut_profile,ROCK_LINE,3.,4.)
 	for endpoint in [section[0],section[-1]]:f.draw_circle(endpoint,3.6,Color("d95936"))
 	if not d.paper_map and d.state.battery>0.:profile_fix(p)
 	dashed(PackedVector2Array([Vector2(999,718),Vector2(1026,718)]),Color("a9d6be"),3.,6.)
-	f.label(1037,718,profile_note,16,Color("a9d6be"),0,true)
+	f.label(1037,718,profile_note,16,Color("a9d6be"),0,true,false,320. if ch<3 else 485.)
+	if ch<3:
+		dashed(PackedVector2Array([Vector2(1366,718),Vector2(1392,718)]),ROCK_LINE,3.,5.)
+		f.label(1528,718,"攀石近道 %.0f m"%cut_length,16,ROCK_LINE,2,true,false,130.)
 	f.line(979,742,1528,742,Color(f.PARCH,.16),1.)
 	var status:="纸图 / 无定位" if d.paper_map else "余程 %.0f m"%maxf(0.,d.route_length-d.route_progress)
 	f.label(979,768,status,16,f.MINT,0,true)
-	f.label(1528,768,"实线 推荐主路   ·   虚线 备选绕行",15,Color(f.PARCH,.85),2)
+	f.label(1528,768,"实线 主路   /   绿线 绕行   /   黄线 徒步" if ch<3 else "实线 推荐主路   ·   虚线 备选绕行",15,Color(f.PARCH,.85),2)

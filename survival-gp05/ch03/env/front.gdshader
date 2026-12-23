@@ -9,6 +9,7 @@ uniform float squall;
 void vertex(){
     POSITION=vec4(VERTEX.xy,1.,1.);
 }
+#include "res://mobile/Display.gdshaderinc"
 void fragment(){
     float z=textureLod(scene_depth,SCREEN_UV,0.).r;
     vec4 view=INV_PROJECTION_MATRIX*vec4(SCREEN_UV*2.-1.,z,1.);
@@ -57,6 +58,6 @@ void fragment(){
     vec3 wash=mix(vec3(.363,.439,.536),vec3(.677,.72,.769),eddy);
     radiance=mix(radiance,wash,dense);
     float opacity=1.-trans*(1.-dense);
-    ALBEDO=radiance/max(.00001,opacity);
+    ALBEDO=display_rgb(radiance/max(.00001,opacity));
     ALPHA=opacity;
 }
